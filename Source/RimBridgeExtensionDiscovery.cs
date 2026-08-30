@@ -230,8 +230,35 @@ internal static class RimBridgeExtensionDiscovery
         {
             try
             {
-                if (type == null || type.IsAbstract || type.ContainsGenericParameters)
+                if (type == null)
                     continue;
+
+                // A C# "static class" compiles to a type that is both abstract AND sealed -
+                // that is the only IL-level way the compiler can forbid both instantiation and
+                // inheritance. Rejecting every abstract type here previously rejected every
+                // static tool class too, even though "public static class SomeTools" is a very
+                // natural (and previously silently broken) way to author a companion tool
+                // class. A genuinely non-instantiable abstract base type (meant to be
+                // subclassed, not called directly) is NOT sealed, so IsAbstract && !IsSealed
+                // is the correct exclusion instead of IsAbstract alone.
+                var isRejectedShape = type.ContainsGenericParameters || (type.IsAbstract && type.IsSealed == false);
+                if (isRejectedShape)
+                {
+                    // Still scan for [Tool] methods purely to warn a companion author whose
+                    // type shape is skipped - without this, a generic or non-sealed-abstract
+                    // type carrying real [Tool] methods fails completely silently (Warnings
+                    // and Errors both stay empty, ToolCount stays 0), which is exactly the
+                    // failure mode a "static class" companion hit before this fix.
+                    if (diagnostic != null && GetAnnotatedMethods(type).Count > 0)
+                    {
+                        var reason = type.ContainsGenericParameters
+                            ? "open generic type parameters"
+                            : "abstract but not sealed (an instantiable, non-static class or 'static class' is required)";
+                        diagnostic.Warnings.Add($"Type '{type.FullName ?? type.Name}' has [Tool]-annotated methods but was skipped: {reason}.");
+                    }
+
+                    continue;
+                }
 
                 var annotatedMethods = GetAnnotatedMethods(type);
                 if (annotatedMethods.Count == 0)
