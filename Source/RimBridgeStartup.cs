@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Diagnostics;
 using System.Reflection;
 using Lib.GAB.Server;
+using LudeonTK;
 using UnityEngine;
 using Verse;
 
@@ -111,6 +112,28 @@ internal static class RimBridgeStartup
                 }
                 // TickManager.UltraSpeedBoost is left alone here: it changes speed 4 for normal play too
                 // (and for mods that mirror vanilla's boost branch). Playback tools enable it per run.
+
+                using (RimBridgeStartupTiming.Phase("debug.warm-action-node-graph"))
+                {
+                    // Dialog_Debug.TrySetupNodeGraph() is memoized (no-op after the first call), but
+                    // its first call reflects DebugActionAttribute over GenTypes.AllTypes - every type in
+                    // every loaded assembly - to build the whole debug-action tree. With a large modlist
+                    // that scan alone has been observed to take 30s-160s. Left lazy, that cost lands on
+                    // whichever rimworld/*debug_action* tool call happens to touch it first during live
+                    // play, which looks indistinguishable from the bridge hanging. Paying it here instead,
+                    // synchronously on the main thread (some DebugAction methods returning DebugActionNode
+                    // are invoked immediately by the scan and may touch Unity APIs, so this cannot be
+                    // pushed to a background thread), folds it into mod startup where RimBridgeStartupTiming
+                    // already reports it as a normal phase.
+                    try
+                    {
+                        Dialog_Debug.TrySetupNodeGraph();
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warning($"[RimBridge] Debug-action node graph warm-up failed (non-fatal - the first debug-action tool call will pay this cost instead): {ex}");
+                    }
+                }
 
                 RimBridgeTools tools;
                 using (RimBridgeStartupTiming.Phase("tools.construct"))

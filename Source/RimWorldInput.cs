@@ -672,22 +672,37 @@ internal static class RimWorldInput
             });
     }
 
+    // Lazily built once and cached for the process lifetime: loaded assemblies don't change
+    // after RimWorld's mod-loading phase, so re-scanning AppDomain.CurrentDomain.GetAssemblies()
+    // for every rimworld/open_window_by_type call (as this used to do, unconditionally) paid a
+    // full-AppDomain Assembly.GetTypes() reflection cost - tens of thousands of types across a
+    // 300+-mod list - on every single call. Same failure shape as the debug-action-tree warm-up
+    // bug documented in Docs/mods/RimBridgeServer.md Finding 2, just never warmed until now.
+    private static List<Type> _instantiableWindowTypes;
+
+    private static List<Type> InstantiableWindowTypes()
+    {
+        return _instantiableWindowTypes ??= AppDomain.CurrentDomain.GetAssemblies()
+            .Where(assembly => assembly != null && !assembly.IsDynamic && !assembly.ReflectionOnly)
+            .SelectMany(SafeGetTypes)
+            .Where(type =>
+                type != null
+                && typeof(Window).IsAssignableFrom(type)
+                && !type.IsAbstract
+                && type.GetConstructor(Type.EmptyTypes) != null)
+            .Distinct()
+            .ToList();
+    }
+
     private static bool TryResolveWindowType(string windowType, out Type resolvedType, out string error)
     {
         resolvedType = null;
         error = string.Empty;
 
-        var matches = AppDomain.CurrentDomain.GetAssemblies()
-            .Where(assembly => assembly != null && !assembly.IsDynamic && !assembly.ReflectionOnly)
-            .SelectMany(SafeGetTypes)
+        var matches = InstantiableWindowTypes()
             .Where(type =>
-                type != null
-                && (string.Equals(type.Name, windowType, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(type.FullName, windowType, StringComparison.OrdinalIgnoreCase))
-                && typeof(Window).IsAssignableFrom(type)
-                && !type.IsAbstract
-                && type.GetConstructor(Type.EmptyTypes) != null)
-            .Distinct()
+                string.Equals(type.Name, windowType, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(type.FullName, windowType, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
         if (matches.Count == 1)

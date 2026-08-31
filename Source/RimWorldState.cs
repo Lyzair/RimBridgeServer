@@ -218,21 +218,56 @@ internal static class RimWorldState
         return ResolvePawn(pawnName, pawnId, Find.Selector.SelectedPawns, "selected pawn");
     }
 
+    // Rebuilt only when the current map, game tick, or map thing-count changes, instead of a
+    // fresh O(map thing count) linear scan (with a GetUniqueLoadID() string allocation per
+    // thing) on every single thingId lookup - this is one of the most frequently-hit code paths
+    // (any tool taking a thingId parameter, across RimWorldSelectionSemantics/
+    // RimWorldDebugActions/ViewCapabilityModule/RimWorldHover/SelectionCapabilityModule/
+    // LifecycleCapabilityModule), so it scales with base/save size on every call, not just cold
+    // start. A unique load ID is unique by definition, so a dictionary loses nothing versus the
+    // old ambiguous-match check.
+    private static Map _thingCacheMap;
+    private static int _thingCacheTick = -1;
+    private static int _thingCacheCount = -1;
+    private static Dictionary<string, Thing> _thingCache;
+
+    private static Dictionary<string, Thing> CurrentMapThingCache(Map map)
+    {
+        var currentTick = Find.TickManager?.TicksGame ?? 0;
+        var currentCount = map.listerThings.AllThings.Count;
+
+        if (_thingCache == null || _thingCacheMap != map || _thingCacheTick != currentTick || _thingCacheCount != currentCount)
+        {
+            var cache = new Dictionary<string, Thing>(StringComparer.Ordinal);
+            foreach (var thing in map.listerThings.AllThings)
+            {
+                if (thing == null)
+                    continue;
+
+                var id = GetThingId(thing);
+                if (id != null)
+                    cache[id] = thing;
+            }
+
+            _thingCache = cache;
+            _thingCacheMap = map;
+            _thingCacheTick = currentTick;
+            _thingCacheCount = currentCount;
+        }
+
+        return _thingCache;
+    }
+
     public static Thing ResolveCurrentMapThing(string thingId)
     {
         if (string.IsNullOrWhiteSpace(thingId))
             throw new ArgumentException("A current-map thing id is required.", nameof(thingId));
 
         var normalizedId = thingId.Trim();
-        var matches = CurrentMapOrThrow().listerThings.AllThings
-            .Where(thing => thing != null)
-            .Where(thing => string.Equals(GetThingId(thing), normalizedId, StringComparison.Ordinal))
-            .ToList();
+        var map = CurrentMapOrThrow();
 
-        if (matches.Count == 1)
-            return matches[0];
-        if (matches.Count > 1)
-            throw new InvalidOperationException($"Ambiguous current-map thing id '{thingId}'.");
+        if (CurrentMapThingCache(map).TryGetValue(normalizedId, out var thing))
+            return thing;
 
         throw new TargetLookupException($"Could not find current-map thing id '{thingId}'.");
     }
