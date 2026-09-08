@@ -146,6 +146,19 @@ internal static class RimBridgeStartup
                     builder = builder
                         .UseAppInfo("RimBridgeServer", version)
                         .UseGabsEnvironmentIfAvailable();
+
+                    var portArg = CommandLineValue("gabp-port");
+                    if (!string.IsNullOrEmpty(portArg))
+                    {
+                        if (int.TryParse(portArg, out var portOverride) && portOverride > 0 && portOverride <= 65535)
+                            builder = builder.UsePort(portOverride);
+                        else
+                            Log.Warning($"[RimBridge] Ignoring -gabp-port={portArg}: not a port number between 1 and 65535");
+                    }
+
+                    var tokenArg = CommandLineValue("gabp-token");
+                    if (!string.IsNullOrEmpty(tokenArg))
+                        builder = builder.UseToken(tokenArg);
                 }
 
                 using (RimBridgeStartupTiming.Phase("gabp.server.build"))
@@ -200,6 +213,18 @@ internal static class RimBridgeStartup
             Log.Error($"[RimBridge] STARTUP_INIT_FAILURE: {ex}");
             Log.Error($"[RimBridge] Failed to initialize server: {ex}");
         }
+    }
+
+    private static string CommandLineValue(string key)
+    {
+        var prefix = "-" + key + "=";
+        foreach (var arg in Environment.GetCommandLineArgs())
+        {
+            if (arg.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                return arg.Substring(prefix.Length);
+        }
+
+        return null;
     }
 
     private static class TaskShim
