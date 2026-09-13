@@ -23,6 +23,36 @@ public interface IRimBridgeContext
     IRimBridgeMainThread MainThread { get; }
 }
 
+public interface IRimBridgeEvents
+{
+    bool IsReady { get; }
+
+    bool AttentionEnabled { get; }
+
+    void RegisterChannel(string channel, string description = null);
+
+    int SubscriberCount(string channel);
+
+    Task EmitAsync(string channel, object payload, DateTimeOffset? timestampUtc = null);
+
+    Task RaiseAttentionAsync(RimBridgeAttentionRequest attention);
+
+    Task ClearAttentionAsync(string attentionId = null);
+}
+
+public sealed class RimBridgeAttentionRequest
+{
+    public string AttentionId { get; set; }
+
+    public string Summary { get; set; }
+
+    public string Severity { get; set; } = "warning";
+
+    public bool Blocking { get; set; }
+
+    public bool StateInvalidated { get; set; }
+}
+
 public interface IRimBridgeToolClient
 {
     IReadOnlyList<RimBridgeToolDescriptor> List(RimBridgeToolQuery query = null);

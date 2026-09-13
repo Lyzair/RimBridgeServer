@@ -177,6 +177,8 @@ internal static class RimBridgeStartup
                     RimBridgeEventRelay.Initialize(_server.Events, RimBridgeCapabilities.Journal, RimBridgeCapabilities.LogJournal);
                 using (RimBridgeStartupTiming.Phase("attention.initialize"))
                     _attentionPublisher = new RimBridgeAttentionPublisher(_server.Attention, RimBridgeCapabilities.Journal, RimBridgeCapabilities.LogJournal);
+                using (RimBridgeStartupTiming.Phase("sdk.companion-events"))
+                    RimBridgeServer.Sdk.RimBridge.SetEvents(new RimBridgeCompanionEvents(_server.Events, _server.Attention));
 
                 var serverStartElapsedMs = RimBridgeStartupTiming.ElapsedMilliseconds;
                 using (RimBridgeStartupTiming.Phase("gabp.server.start-submit"))
