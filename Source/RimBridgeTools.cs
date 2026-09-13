@@ -294,6 +294,21 @@ public class RimBridgeTools
         return InvokeAlias(Arguments((nameof(ticks), ticks), (nameof(timeoutMs), timeoutMs), (nameof(pollIntervalMs), pollIntervalMs), (nameof(pauseFirst), pauseFirst), (nameof(playSound), playSound)));
     }
 
+    [ReadmeTool("Debug Actions And Mods", "Report whether the debug-action index has finished warming, so callers know discovery tools will answer immediately")]
+    [Tool("rimworld/get_debug_action_index_status", Description = "Report the state of the debug-action index warm-up, including how many nodes are indexed and how much frame time it has used")]
+    public object GetDebugActionIndexStatus()
+    {
+        return InvokeAlias(Arguments());
+    }
+
+    [ReadmeTool("Debug Actions And Mods", "Enable, disable, or restart the debug-action index warm-up")]
+    [Tool("rimworld/set_debug_action_index_warmup", Description = "Enable, disable, or restart RimBridgeServer's debug-action index warm-up; the setting persists in the mod's options")]
+    public object SetDebugActionIndexWarmup(
+        [ToolParameter(Description = "Enable or disable the warm-up and persist it; omit to restart the warm-up with the current setting")] bool? enabled = null)
+    {
+        return InvokeAlias(Arguments((nameof(enabled), enabled)));
+    }
+
     [ReadmeTool("Debug Actions And Mods", "List top-level RimWorld debug action roots using stable internal debug-action paths")]
     [Tool("rimworld/list_debug_action_roots", Description = "List top-level RimWorld debug action roots using stable internal debug-action paths")]
     public object ListDebugActionRoots([ToolParameter(Description = "Include roots that are currently hidden in the active game state")] bool includeHidden = false)

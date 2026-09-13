@@ -30,6 +30,27 @@ internal static class RimWorldDebugActions
         public string Kind => Thing == null ? "cell" : "thing";
     }
 
+    public static object DebugActionIndexStatusResponse()
+    {
+        return RimBridgeDebugActionIndex.StatusResponse();
+    }
+
+    public static object RebuildDebugActionIndexResponse(bool? enabled = null)
+    {
+        if (enabled.HasValue && RimBridgeServerMod.Settings != null)
+        {
+            RimBridgeServerMod.Settings.warmDebugActionIndex = enabled.Value;
+            RimBridgeServerMod.Settings.Write();
+        }
+
+        if (enabled ?? RimBridgeDebugActionIndex.IsWarmupEnabled())
+            RimBridgeDebugActionIndex.Begin();
+        else
+            RimBridgeDebugActionIndex.OnSettingsChanged();
+
+        return RimBridgeDebugActionIndex.StatusResponse();
+    }
+
     public static object ListDebugActionRootsResponse(bool includeHidden = false)
     {
         EnsureNodeGraph();
@@ -126,6 +147,7 @@ internal static class RimWorldDebugActions
         {
             success = true,
             devModeEnabled = Prefs.DevMode,
+            indexState = RimBridgeDebugActionIndex.State.ToString(),
             query = normalizedQuery,
             includeHidden,
             supportedOnly,
@@ -478,6 +500,9 @@ internal static class RimWorldDebugActions
             return false;
         }
 
+        if (RimBridgeDebugActionIndex.TryGetNode(normalizedPath, out node))
+            return true;
+
         EnsureNodeGraph();
         node = Dialog_Debug.GetNode(normalizedPath);
         if (node == null)
@@ -559,6 +584,17 @@ internal static class RimWorldDebugActions
 
     private static IEnumerable<DebugActionNode> EnumerateDebugActionNodes(bool includeHidden)
     {
+        if (RimBridgeDebugActionIndex.TryGetOrderedNodes(out var indexedNodes))
+        {
+            foreach (var indexedNode in indexedNodes)
+            {
+                if (includeHidden || indexedNode.VisibleNow)
+                    yield return indexedNode;
+            }
+
+            yield break;
+        }
+
         EnsureNodeGraph();
 
         var seenPaths = new HashSet<string>(StringComparer.Ordinal);

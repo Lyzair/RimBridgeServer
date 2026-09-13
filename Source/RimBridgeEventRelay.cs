@@ -10,6 +10,7 @@ internal static class RimBridgeEventRelay
 {
     private const string OperationChannel = "rimbridge.operation";
     private const string LogChannel = "rimbridge.log";
+    private const string DebugActionIndexChannel = "rimbridge.debug_action_index";
 
     private static readonly object Sync = new();
     private static readonly RecentRepeatCounts PublishedRepeatCountsByEntryId = new();
@@ -28,9 +29,21 @@ internal static class RimBridgeEventRelay
 
         _eventManager.RegisterChannel(OperationChannel, "Terminal non-diagnostic bridge operation events.");
         _eventManager.RegisterChannel(LogChannel, "Deduplicated warning/error RimWorld and bridge log entries.");
+        _eventManager.RegisterChannel(DebugActionIndexChannel, "Debug-action index warm-up progress, emitted once the full tree is indexed.");
 
         operationJournal.EventPublished += OnOperationEventPublished;
         logJournal.EntryRecorded += OnLogEntryRecorded;
+    }
+
+    public static void PublishDebugActionIndexReady(int indexedNodeCount, long elapsedMilliseconds, int sliceCount)
+    {
+        _ = EmitSafeAsync(DebugActionIndexChannel, new
+        {
+            type = "debug_action_index.ready",
+            indexedNodeCount,
+            elapsedMs = elapsedMilliseconds,
+            sliceCount
+        }, DateTimeOffset.UtcNow);
     }
 
     private static void OnOperationEventPublished(OperationEventRecord eventRecord)

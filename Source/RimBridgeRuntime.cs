@@ -143,6 +143,7 @@ internal static class Root_Update_Patch
         if (PlayDataLoader.Loaded && !LongEventHandler.AnyEventNowOrWaiting && Find.UIRoot != null)
         {
             RimBridgeStartup.OnRuntimeReady();
+            RimBridgeDebugActionIndex.Pump();
         }
     }
 }

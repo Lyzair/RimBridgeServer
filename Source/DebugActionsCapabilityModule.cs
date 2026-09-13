@@ -2,6 +2,16 @@ namespace RimBridgeServer;
 
 internal sealed class DebugActionsCapabilityModule
 {
+    public object GetDebugActionIndexStatus()
+    {
+        return RimWorldDebugActions.DebugActionIndexStatusResponse();
+    }
+
+    public object SetDebugActionIndexWarmup(bool? enabled = null)
+    {
+        return RimWorldDebugActions.RebuildDebugActionIndexResponse(enabled);
+    }
+
     public object ListDebugActionRoots(bool includeHidden = false)
     {
         return RimWorldDebugActions.ListDebugActionRootsResponse(includeHidden);
