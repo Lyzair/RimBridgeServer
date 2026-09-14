@@ -13,7 +13,7 @@ namespace RimBridgeServer;
 
 internal static class RimBridgeDebugActionCache
 {
-    private const int FormatVersion = 2;
+    private const int FormatVersion = 3;
     private const string CacheFolderName = "RimBridgeCache";
     private const string CacheFilePrefix = "debug-action-index-";
     private const string CacheFileExtension = ".tsv";
@@ -68,9 +68,7 @@ internal static class RimBridgeDebugActionCache
         foreach (var mod in LoadedModManager.RunningModsListForReading)
         {
             builder.Append(mod.PackageIdPlayerFacing).Append('\t');
-            foreach (var stamp in AssemblyStamps(mod))
-                builder.Append(stamp).Append('\t');
-            builder.Append('\n');
+            builder.Append(ContentStamp(mod)).Append('\n');
         }
 
         using var sha = SHA256.Create();
@@ -78,27 +76,47 @@ internal static class RimBridgeDebugActionCache
         return BitConverter.ToString(hash, 0, 12).Replace("-", string.Empty).ToLowerInvariant();
     }
 
-    private static IEnumerable<string> AssemblyStamps(ModContentPack mod)
+    /// <summary>
+    /// Fingerprints everything a mod ships, not just its assemblies. The debug-action tree is built
+    /// from defs as much as from code - the quest menus enumerate QuestScriptDef, the spawn menus
+    /// enumerate ThingDef - so a content-only mod can change the whole index without touching a DLL.
+    /// Hashing only assemblies would serve a stale cache for exactly those mods, with nothing about
+    /// the result looking wrong.
+    ///
+    /// File count, total bytes and the newest write time cover files being added, removed and
+    /// edited, in one metadata-only walk per mod. A full per-file listing would also catch a pure
+    /// rename, which changes nothing RimWorld loads, at several times the cost.
+    /// </summary>
+    private static string ContentStamp(ModContentPack mod)
     {
         var root = mod?.RootDir;
         if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
-            yield break;
+            return "absent";
 
-        IEnumerable<string> files;
+        var count = 0L;
+        var bytes = 0L;
+        var newestTicks = 0L;
+
         try
         {
-            files = Directory.GetFiles(root, "*.dll", SearchOption.AllDirectories).OrderBy(path => path, StringComparer.Ordinal);
+            foreach (var file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
+            {
+                var info = new FileInfo(file);
+                count++;
+                bytes += info.Length;
+                var ticks = info.LastWriteTimeUtc.Ticks;
+                if (ticks > newestTicks)
+                    newestTicks = ticks;
+            }
         }
         catch (Exception)
         {
-            yield break;
+            return "unreadable";
         }
 
-        foreach (var file in files)
-        {
-            var info = new FileInfo(file);
-            yield return info.Name + ":" + info.Length.ToString(CultureInfo.InvariantCulture) + ":" + info.LastWriteTimeUtc.Ticks.ToString(CultureInfo.InvariantCulture);
-        }
+        return count.ToString(CultureInfo.InvariantCulture)
+            + ":" + bytes.ToString(CultureInfo.InvariantCulture)
+            + ":" + newestTicks.ToString(CultureInfo.InvariantCulture);
     }
 
     public static Payload TryLoad(string key)
