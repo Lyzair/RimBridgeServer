@@ -16,6 +16,7 @@ internal static class RimBridgeDebugActionCache
     private const int FormatVersion = 1;
     private const string CacheFolderName = "RimBridgeCache";
     private const string CacheFilePrefix = "debug-action-index-";
+    private const string CacheFileExtension = ".tsv";
 
     internal sealed class Entry
     {
@@ -44,6 +45,9 @@ internal static class RimBridgeDebugActionCache
 
         public int MaxDepth { get; set; }
 
+        public int EntryCount { get; set; }
+
+        [JsonIgnore]
         public List<Entry> Entries { get; set; }
     }
 
@@ -51,7 +55,7 @@ internal static class RimBridgeDebugActionCache
 
     public static string CachePath(string key)
     {
-        return Path.Combine(CacheDirectory, CacheFilePrefix + key + ".json");
+        return Path.Combine(CacheDirectory, CacheFilePrefix + key + CacheFileExtension);
     }
 
     public static string ComputeKey()
@@ -104,12 +108,39 @@ internal static class RimBridgeDebugActionCache
             if (!File.Exists(path))
                 return null;
 
-            var payload = JsonConvert.DeserializeObject<Payload>(File.ReadAllText(path));
-            if (payload == null || payload.FormatVersion != FormatVersion || payload.Entries == null)
+            using var reader = new StreamReader(path);
+            var headerLine = reader.ReadLine();
+            if (string.IsNullOrEmpty(headerLine))
+                return null;
+
+            var payload = JsonConvert.DeserializeObject<Payload>(headerLine);
+            if (payload == null || payload.FormatVersion != FormatVersion)
                 return null;
             if (!string.Equals(payload.Key, key, StringComparison.Ordinal))
                 return null;
 
+            var entries = new List<Entry>(Math.Max(payload.EntryCount, 16));
+            string line;
+            while ((line = reader.ReadLine()) != null)
+            {
+                if (line.Length == 0)
+                    continue;
+
+                var fields = line.Split('\t');
+                if (fields.Length < 5)
+                    continue;
+
+                entries.Add(new Entry
+                {
+                    Path = fields[0],
+                    Label = fields[1],
+                    Category = fields[2],
+                    ActionType = fields[3],
+                    HasChildren = fields[4] == "1"
+                });
+            }
+
+            payload.Entries = entries;
             return payload;
         }
         catch (Exception ex)
@@ -128,7 +159,8 @@ internal static class RimBridgeDebugActionCache
         try
         {
             Directory.CreateDirectory(CacheDirectory);
-            var payload = new Payload
+
+            var header = new Payload
             {
                 FormatVersion = FormatVersion,
                 Key = key,
@@ -136,16 +168,51 @@ internal static class RimBridgeDebugActionCache
                 BuiltAtUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
                 BuildElapsedMs = buildElapsedMilliseconds,
                 MaxDepth = maxDepth,
-                Entries = entries
+                EntryCount = entries.Count
             };
 
-            File.WriteAllText(path, JsonConvert.SerializeObject(payload, Formatting.None));
+            var temporaryPath = path + ".tmp";
+            using (var writer = new StreamWriter(temporaryPath, append: false))
+            {
+                writer.WriteLine(JsonConvert.SerializeObject(header, Formatting.None));
+                var skipped = 0;
+                foreach (var entry in entries)
+                {
+                    if (IsUnwritable(entry.Path) || IsUnwritable(entry.Label) || IsUnwritable(entry.Category))
+                    {
+                        skipped++;
+                        continue;
+                    }
+
+                    writer.Write(entry.Path);
+                    writer.Write('\t');
+                    writer.Write(entry.Label);
+                    writer.Write('\t');
+                    writer.Write(entry.Category);
+                    writer.Write('\t');
+                    writer.Write(entry.ActionType);
+                    writer.Write('\t');
+                    writer.WriteLine(entry.HasChildren ? '1' : '0');
+                }
+
+                if (skipped > 0)
+                    Log.Warning($"[RimBridge] Left {skipped} debug-action entries out of the cache: their path or label contains a tab or newline.");
+            }
+
+            if (File.Exists(path))
+                File.Delete(path);
+            File.Move(temporaryPath, path);
             PruneStale(key);
         }
         catch (Exception ex)
         {
             Log.Warning($"[RimBridge] Could not write the debug-action index cache to {path}: {ex.Message}");
         }
+    }
+
+    private static bool IsUnwritable(string value)
+    {
+        return value != null && (value.IndexOf('\t') >= 0 || value.IndexOf('\n') >= 0 || value.IndexOf('\r') >= 0);
     }
 
     public static void Delete(string key)
@@ -165,7 +232,7 @@ internal static class RimBridgeDebugActionCache
     {
         try
         {
-            foreach (var file in Directory.GetFiles(CacheDirectory, CacheFilePrefix + "*.json"))
+            foreach (var file in Directory.GetFiles(CacheDirectory, CacheFilePrefix + "*" + CacheFileExtension))
             {
                 if (!Path.GetFileName(file).Contains(keepKey))
                     File.Delete(file);
