@@ -26,6 +26,7 @@ internal static class RimBridgeDebugActionIndex
 
     private static WarmupState _state = WarmupState.Pending;
     private static List<DebugActionNode> _frontier;
+    private static List<int> _frontierDepths;
     private static Dictionary<string, DebugActionNode> _nodesByPath;
     private static List<DebugActionNode> _orderedNodes;
     private static DebugActionNode _indexedRootNode;
@@ -35,7 +36,11 @@ internal static class RimBridgeDebugActionIndex
     private static string _failureMessage;
     private static bool? _commandLineOverride;
     private static Game _indexedGame;
+    [ThreadStatic]
+    private static bool _expandingSlice;
     private static int _skippedNodeCount;
+
+    public static bool IsExpandingSlice => _expandingSlice;
 
     public static WarmupState State
     {
@@ -138,6 +143,7 @@ internal static class RimBridgeDebugActionIndex
                 {
                     _state = WarmupState.Ready;
                     _frontier = null;
+                    _frontierDepths = null;
                     _seenPaths = null;
                     completed = true;
                     indexedNodeCount = _orderedNodes.Count;
@@ -151,6 +157,7 @@ internal static class RimBridgeDebugActionIndex
                 _state = WarmupState.Failed;
                 _failureMessage = ex.Message;
                 _frontier = null;
+                _frontierDepths = null;
                 _seenPaths = null;
             }
 
@@ -222,6 +229,7 @@ internal static class RimBridgeDebugActionIndex
                 skippedNodeCount = _skippedNodeCount,
                 warmupElapsedMs = _warmupElapsedMilliseconds,
                 sliceCount = _sliceCount,
+                maxDepth = RimBridgeServerMod.Settings?.debugActionIndexMaxDepth ?? 0,
                 sliceBudgetMs = RimBridgeSettings.ClampSliceBudget(
                     RimBridgeServerMod.Settings?.debugActionIndexSliceBudgetMilliseconds
                     ?? RimBridgeSettings.DefaultDebugActionIndexSliceBudgetMilliseconds),
@@ -291,6 +299,7 @@ internal static class RimBridgeDebugActionIndex
     private static void ResetLocked()
     {
         _frontier = new List<DebugActionNode>();
+        _frontierDepths = new List<int>();
         _nodesByPath = new Dictionary<string, DebugActionNode>(StringComparer.Ordinal);
         _orderedNodes = new List<DebugActionNode>();
         _seenPaths = new HashSet<string>(StringComparer.Ordinal);
@@ -323,18 +332,31 @@ internal static class RimBridgeDebugActionIndex
             ?? [];
 
         for (var i = roots.Count - 1; i >= 0; i--)
+        {
             _frontier.Add(roots[i]);
+            _frontierDepths.Add(0);
+        }
     }
 
     private static void ExpandNextLocked()
     {
         var node = _frontier[_frontier.Count - 1];
+        var depth = _frontierDepths[_frontierDepths.Count - 1];
         _frontier.RemoveAt(_frontier.Count - 1);
+        _frontierDepths.RemoveAt(_frontierDepths.Count - 1);
         if (node == null)
             return;
 
+        var maxDepth = RimBridgeServerMod.Settings?.debugActionIndexMaxDepth ?? 0;
+        if (maxDepth > 0 && depth >= maxDepth)
+        {
+            RecordLocked(node);
+            return;
+        }
+
         try
         {
+            _expandingSlice = true;
             node.TrySetupChildren();
             node.TrySort();
         }
@@ -344,13 +366,12 @@ internal static class RimBridgeDebugActionIndex
             Log.Warning($"[RimBridge] Skipped debug-action node '{node.label}' while indexing: {ex.Message}");
             return;
         }
-
-        var path = node.Path?.Trim();
-        if (!string.IsNullOrWhiteSpace(path) && _seenPaths.Add(path))
+        finally
         {
-            _orderedNodes.Add(node);
-            _nodesByPath[path] = node;
+            _expandingSlice = false;
         }
+
+        RecordLocked(node);
 
         if (node.children == null)
             return;
@@ -358,8 +379,21 @@ internal static class RimBridgeDebugActionIndex
         for (var i = node.children.Count - 1; i >= 0; i--)
         {
             var child = node.children[i];
-            if (child != null)
-                _frontier.Add(child);
+            if (child == null)
+                continue;
+
+            _frontier.Add(child);
+            _frontierDepths.Add(depth + 1);
         }
+    }
+
+    private static void RecordLocked(DebugActionNode node)
+    {
+        var path = node.Path?.Trim();
+        if (string.IsNullOrWhiteSpace(path) || !_seenPaths.Add(path))
+            return;
+
+        _orderedNodes.Add(node);
+        _nodesByPath[path] = node;
     }
 }

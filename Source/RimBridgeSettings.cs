@@ -12,6 +12,7 @@ public class RimBridgeSettings : ModSettings
 
     public bool warmDebugActionIndex = true;
     public int debugActionIndexSliceBudgetMilliseconds = DefaultDebugActionIndexSliceBudgetMilliseconds;
+    public int debugActionIndexMaxDepth;
 
     public override void ExposeData()
     {
@@ -21,7 +22,9 @@ public class RimBridgeSettings : ModSettings
             ref debugActionIndexSliceBudgetMilliseconds,
             "debugActionIndexSliceBudgetMilliseconds",
             DefaultDebugActionIndexSliceBudgetMilliseconds);
+        Scribe_Values.Look(ref debugActionIndexMaxDepth, "debugActionIndexMaxDepth", 0);
         debugActionIndexSliceBudgetMilliseconds = ClampSliceBudget(debugActionIndexSliceBudgetMilliseconds);
+        debugActionIndexMaxDepth = Mathf.Clamp(debugActionIndexMaxDepth, 0, 12);
     }
 
     public static int ClampSliceBudget(int milliseconds)
@@ -57,6 +60,12 @@ public class RimBridgeSettings : ModSettings
                 debugActionIndexSliceBudgetMilliseconds,
                 MinimumDebugActionIndexSliceBudgetMilliseconds,
                 MaximumDebugActionIndexSliceBudgetMilliseconds)));
+
+            listing.Gap();
+            listing.Label(
+                debugActionIndexMaxDepth <= 0 ? "Depth limit: none" : $"Depth limit: {debugActionIndexMaxDepth}",
+                tooltip: "How deep to expand the debug-action tree. Some debug actions build their children by running game logic - the quest menus test-run every quest script - so a broken mod can log errors while the tree is expanded. Limiting the depth avoids the deepest of those at the cost of leaving deep actions out of the index.");
+            debugActionIndexMaxDepth = Mathf.Clamp(Mathf.RoundToInt(listing.Slider(debugActionIndexMaxDepth, 0, 12)), 0, 12);
 
             listing.Gap();
             listing.Label(RimBridgeDebugActionIndex.DescribeStatusForSettings());

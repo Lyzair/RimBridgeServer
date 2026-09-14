@@ -19,6 +19,9 @@ internal static class RimBridgeLogs
 
     private static void HandleLogMessage(string condition, string stackTrace, LogType type)
     {
+        if (RimBridgeDebugActionIndex.IsExpandingSlice)
+            return;
+
         _journal?.Record(MapLevel(type), condition, stackTrace, source: "unity");
     }
 
