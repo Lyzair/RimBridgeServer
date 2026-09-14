@@ -520,6 +520,25 @@ internal static class RimBridgeDebugActionIndex
         }
     }
 
+    /// <summary>
+    /// Drops a cache whose contents no longer describe the running game and schedules a rebuild.
+    /// Called when enough cached paths fail to resolve that the cache cannot be trusted.
+    /// </summary>
+    public static void InvalidateCache()
+    {
+        lock (Sync)
+        {
+            if (!IsCacheBackedLocked())
+                return;
+
+            if (!string.IsNullOrEmpty(_cacheKey))
+                RimBridgeDebugActionCache.Delete(_cacheKey);
+
+            ResetLocked();
+            _state = IsWarmupEnabled() ? WarmupState.BuildingGraph : WarmupState.Disabled;
+        }
+    }
+
     public static bool IsCacheBacked
     {
         get

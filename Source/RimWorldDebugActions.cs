@@ -600,35 +600,60 @@ internal static class RimWorldDebugActions
         }
 
         var candidateCap = Math.Max(limit * 4, 200);
-        return ResolveCandidateEntries(entries, query, includeHidden, candidateCap);
+        var candidates = ResolveCandidateEntries(entries, query, includeHidden, candidateCap, out var attempted, out var failed);
+
+        // A cached path that no longer resolves means the cache describes a tree this game does not
+        // have - a mod changed in a way the key did not capture. One stale path is ordinary (an
+        // action can be hidden by game state); most of them failing is not, and the failure mode is
+        // silent: search would simply stop finding things that exist. Discard the cache and answer
+        // from the live tree instead, so the next query rebuilds rather than repeating the miss.
+        if (attempted >= MinimumResolutionSampleForCacheTrust && failed * 2 > attempted)
+        {
+            Log.Warning($"[RimBridge] Discarding the debug-action index cache: {failed} of {attempted} cached paths did not resolve.");
+            RimBridgeDebugActionIndex.InvalidateCache();
+            return EnumerateDebugActionNodes(includeHidden);
+        }
+
+        return candidates;
     }
 
-    private static IEnumerable<DebugActionNode> ResolveCandidateEntries(
+    private const int MinimumResolutionSampleForCacheTrust = 10;
+
+    private static List<DebugActionNode> ResolveCandidateEntries(
         List<RimBridgeDebugActionCache.Entry> entries,
         string query,
         bool includeHidden,
-        int candidateCap)
+        int candidateCap,
+        out int attempted,
+        out int failed)
     {
         var queryLower = query.ToLowerInvariant();
-        var resolved = 0;
+        var resolved = new List<DebugActionNode>();
+        attempted = 0;
+        failed = 0;
 
         foreach (var entry in entries)
         {
-            if (resolved >= candidateCap)
-                yield break;
+            if (resolved.Count >= candidateCap)
+                break;
 
             if (!EntryMatches(entry, queryLower))
                 continue;
 
+            attempted++;
             if (!TryResolveNode(entry.Path, out var node, out _, out _))
+            {
+                failed++;
                 continue;
+            }
 
             if (!includeHidden && !node.VisibleNow)
                 continue;
 
-            resolved++;
-            yield return node;
+            resolved.Add(node);
         }
+
+        return resolved;
     }
 
     private static bool EntryMatches(RimBridgeDebugActionCache.Entry entry, string queryLower)
