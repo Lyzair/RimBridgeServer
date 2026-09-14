@@ -13,10 +13,11 @@ namespace RimBridgeServer;
 
 internal static class RimBridgeDebugActionCache
 {
-    private const int FormatVersion = 1;
+    private const int FormatVersion = 2;
     private const string CacheFolderName = "RimBridgeCache";
     private const string CacheFilePrefix = "debug-action-index-";
     private const string CacheFileExtension = ".tsv";
+    private const char FieldSeparator = '\u001f';
 
     internal sealed class Entry
     {
@@ -126,7 +127,7 @@ internal static class RimBridgeDebugActionCache
                 if (line.Length == 0)
                     continue;
 
-                var fields = line.Split('\t');
+                var fields = line.Split(FieldSeparator);
                 if (fields.Length < 5)
                     continue;
 
@@ -185,18 +186,18 @@ internal static class RimBridgeDebugActionCache
                     }
 
                     writer.Write(entry.Path);
-                    writer.Write('\t');
+                    writer.Write(FieldSeparator);
                     writer.Write(entry.Label);
-                    writer.Write('\t');
+                    writer.Write(FieldSeparator);
                     writer.Write(entry.Category);
-                    writer.Write('\t');
+                    writer.Write(FieldSeparator);
                     writer.Write(entry.ActionType);
-                    writer.Write('\t');
+                    writer.Write(FieldSeparator);
                     writer.WriteLine(entry.HasChildren ? '1' : '0');
                 }
 
                 if (skipped > 0)
-                    Log.Warning($"[RimBridge] Left {skipped} debug-action entries out of the cache: their path or label contains a tab or newline.");
+                    Log.Warning($"[RimBridge] Left {skipped} debug-action entries out of the cache: their path or label contains the field separator or a newline.");
             }
 
             if (File.Exists(path))
@@ -212,7 +213,8 @@ internal static class RimBridgeDebugActionCache
 
     private static bool IsUnwritable(string value)
     {
-        return value != null && (value.IndexOf('\t') >= 0 || value.IndexOf('\n') >= 0 || value.IndexOf('\r') >= 0);
+        return value != null
+            && (value.IndexOf(FieldSeparator) >= 0 || value.IndexOf('\n') >= 0 || value.IndexOf('\r') >= 0);
     }
 
     public static void Delete(string key)
