@@ -305,9 +305,10 @@ public class RimBridgeTools
     [Tool("rimworld/set_debug_action_index_warmup", Description = "Enable, disable, or restart RimBridgeServer's debug-action index warm-up; the setting persists in the mod's options")]
     public object SetDebugActionIndexWarmup(
         [ToolParameter(Description = "Enable or disable the warm-up and persist it; omit to restart the warm-up with the current setting")] bool? enabled = null,
-        [ToolParameter(Description = "How deep to expand the debug-action tree, 0 for no limit; deep nodes such as the quest menus build their children by running game logic and are expensive")] int? maxDepth = null)
+        [ToolParameter(Description = "How deep to expand the debug-action tree, 0 for no limit; deep nodes such as the quest menus build their children by running game logic and are expensive")] int? maxDepth = null,
+        [ToolParameter(Description = "Discard the on-disk cache for the current mod list and expand the tree again")] bool rebuild = false)
     {
-        return InvokeAlias(Arguments((nameof(enabled), enabled), (nameof(maxDepth), maxDepth)));
+        return InvokeAlias(Arguments((nameof(enabled), enabled), (nameof(maxDepth), maxDepth), (nameof(rebuild), rebuild)));
     }
 
     [ReadmeTool("Debug Actions And Mods", "List top-level RimWorld debug action roots using stable internal debug-action paths")]

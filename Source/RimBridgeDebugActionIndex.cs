@@ -36,6 +36,11 @@ internal static class RimBridgeDebugActionIndex
     private static string _failureMessage;
     private static bool? _commandLineOverride;
     private static Game _indexedGame;
+    private static string _cacheKey;
+    private static string _source;
+    private static List<RimBridgeDebugActionCache.Entry> _entries;
+    private static RimBridgeDebugActionCache.Payload _loadedPayload;
+    private static bool _cacheDiscarded;
     [ThreadStatic]
     private static bool _expandingSlice;
     private static int _skippedNodeCount;
@@ -60,10 +65,13 @@ internal static class RimBridgeDebugActionIndex
         }
     }
 
-    public static void Begin()
+    public static void Begin(bool ignoreCache = false)
     {
         lock (Sync)
         {
+            if (ignoreCache)
+                DiscardCacheFileLocked();
+
             if (!IsWarmupEnabled())
             {
                 _state = WarmupState.Disabled;
@@ -71,8 +79,66 @@ internal static class RimBridgeDebugActionIndex
             }
 
             ResetLocked();
+
+            if (TryAdoptCacheLocked())
+                return;
+
             _state = WarmupState.BuildingGraph;
         }
+    }
+
+    private static void DiscardCacheFileLocked()
+    {
+        try
+        {
+            RimBridgeDebugActionCache.Delete(_cacheKey ?? RimBridgeDebugActionCache.ComputeKey());
+        }
+        catch (Exception ex)
+        {
+            Log.Warning($"[RimBridge] Could not delete the debug-action index cache: {ex.Message}");
+        }
+
+        _cacheDiscarded = true;
+    }
+
+    private static bool TryAdoptCacheLocked()
+    {
+        if (_cacheDiscarded)
+        {
+            _cacheDiscarded = false;
+            try
+            {
+                _cacheKey = RimBridgeDebugActionCache.ComputeKey();
+            }
+            catch (Exception)
+            {
+                _cacheKey = null;
+            }
+
+            return false;
+        }
+
+        try
+        {
+            _cacheKey = RimBridgeDebugActionCache.ComputeKey();
+        }
+        catch (Exception ex)
+        {
+            Log.Warning($"[RimBridge] Could not compute the debug-action cache key: {ex.Message}");
+            _cacheKey = null;
+            return false;
+        }
+
+        var payload = RimBridgeDebugActionCache.TryLoad(_cacheKey);
+        if (payload == null)
+            return false;
+
+        _entries = payload.Entries;
+        _loadedPayload = payload;
+        _source = "cache";
+        _state = WarmupState.Ready;
+        Log.Message($"[RimBridge] Debug-action index restored from cache: {_entries.Count} entries, key {_cacheKey}, originally built in {payload.BuildElapsedMs}ms.");
+        return true;
     }
 
     public static void OnSettingsChanged()
@@ -98,7 +164,10 @@ internal static class RimBridgeDebugActionIndex
     {
         lock (Sync)
         {
-            if (_state == WarmupState.Ready && !ReferenceEquals(_indexedGame, Current.Game) && IsWarmupEnabled())
+            if (_state == WarmupState.Ready
+                && !IsCacheBackedLocked()
+                && !ReferenceEquals(_indexedGame, Current.Game)
+                && IsWarmupEnabled())
             {
                 ResetLocked();
                 _state = WarmupState.BuildingGraph;
@@ -142,11 +211,21 @@ internal static class RimBridgeDebugActionIndex
                 if (_frontier.Count == 0)
                 {
                     _state = WarmupState.Ready;
+                    _source = "expansion";
                     _frontier = null;
                     _frontierDepths = null;
                     _seenPaths = null;
                     completed = true;
                     indexedNodeCount = _orderedNodes.Count;
+                    _entries = BuildEntriesLocked();
+                    if (!string.IsNullOrEmpty(_cacheKey))
+                    {
+                        RimBridgeDebugActionCache.Save(
+                            _cacheKey,
+                            _entries,
+                            _warmupElapsedMilliseconds,
+                            RimBridgeServerMod.Settings?.debugActionIndexMaxDepth ?? 0);
+                    }
                 }
             }
         }
@@ -229,6 +308,12 @@ internal static class RimBridgeDebugActionIndex
                 skippedNodeCount = _skippedNodeCount,
                 warmupElapsedMs = _warmupElapsedMilliseconds,
                 sliceCount = _sliceCount,
+                source = _source,
+                cacheKey = _cacheKey,
+                cachePath = string.IsNullOrEmpty(_cacheKey) ? null : RimBridgeDebugActionCache.CachePath(_cacheKey),
+                cacheBuiltAtUtc = _loadedPayload?.BuiltAtUtc,
+                cacheBuildElapsedMs = _loadedPayload?.BuildElapsedMs,
+                entryCount = _entries?.Count ?? 0,
                 maxDepth = RimBridgeServerMod.Settings?.debugActionIndexMaxDepth ?? 0,
                 sliceBudgetMs = RimBridgeSettings.ClampSliceBudget(
                     RimBridgeServerMod.Settings?.debugActionIndexSliceBudgetMilliseconds
@@ -289,9 +374,15 @@ internal static class RimBridgeDebugActionIndex
         return _commandLineOverride;
     }
 
+    private static bool IsCacheBackedLocked()
+    {
+        return string.Equals(_source, "cache", StringComparison.Ordinal);
+    }
+
     private static bool IsIndexUsableLocked()
     {
         return _state == WarmupState.Ready
+            && string.Equals(_source, "expansion", StringComparison.Ordinal)
             && ReferenceEquals(_indexedRootNode, Dialog_Debug.rootNode)
             && ReferenceEquals(_indexedGame, Current.Game);
     }
@@ -309,6 +400,9 @@ internal static class RimBridgeDebugActionIndex
         _sliceCount = 0;
         _skippedNodeCount = 0;
         _failureMessage = null;
+        _source = null;
+        _entries = null;
+        _loadedPayload = null;
     }
 
     private static void DiscardStaleGraphLocked()
@@ -390,6 +484,48 @@ internal static class RimBridgeDebugActionIndex
 
             _frontier.Add(child);
             _frontierDepths.Add(depth + 1);
+        }
+    }
+
+    private static List<RimBridgeDebugActionCache.Entry> BuildEntriesLocked()
+    {
+        var entries = new List<RimBridgeDebugActionCache.Entry>(_orderedNodes.Count);
+        foreach (var node in _orderedNodes)
+        {
+            entries.Add(new RimBridgeDebugActionCache.Entry
+            {
+                Path = node.Path,
+                Label = node.label,
+                Category = node.category,
+                ActionType = node.actionType.ToString(),
+                HasChildren = node.children != null && node.children.Count > 0
+            });
+        }
+
+        return entries;
+    }
+
+    public static bool TryGetSearchEntries(out List<RimBridgeDebugActionCache.Entry> entries)
+    {
+        lock (Sync)
+        {
+            if (_state == WarmupState.Ready && _entries != null && _entries.Count > 0)
+            {
+                entries = _entries;
+                return true;
+            }
+
+            entries = null;
+            return false;
+        }
+    }
+
+    public static bool IsCacheBacked
+    {
+        get
+        {
+            lock (Sync)
+                return string.Equals(_source, "cache", StringComparison.Ordinal);
         }
     }
 

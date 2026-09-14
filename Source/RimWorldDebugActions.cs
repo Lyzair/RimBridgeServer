@@ -35,7 +35,7 @@ internal static class RimWorldDebugActions
         return RimBridgeDebugActionIndex.StatusResponse();
     }
 
-    public static object RebuildDebugActionIndexResponse(bool? enabled = null, int? maxDepth = null)
+    public static object RebuildDebugActionIndexResponse(bool? enabled = null, int? maxDepth = null, bool rebuild = false)
     {
         if ((enabled.HasValue || maxDepth.HasValue) && RimBridgeServerMod.Settings != null)
         {
@@ -50,7 +50,7 @@ internal static class RimWorldDebugActions
         }
 
         if (enabled ?? RimBridgeDebugActionIndex.IsWarmupEnabled())
-            RimBridgeDebugActionIndex.Begin();
+            RimBridgeDebugActionIndex.Begin(rebuild);
         else
             RimBridgeDebugActionIndex.OnSettingsChanged();
 
@@ -114,14 +114,15 @@ internal static class RimWorldDebugActions
         if (limit <= 0)
             limit = 50;
 
-        // Generated submenus stay closed (see IsUnexpandedGenerated), which keeps the walk small. Breadth-first
+        // A disk-cached index narrows the walk to text candidates (EnumerateSearchCandidates). Without one,
+        // generated submenus stay closed (see IsUnexpandedGenerated), which keeps the walk small. Breadth-first
         // order and the deadline remain as a guard for mod lists whose static tree is still large: shallow
         // actions are found first and the main thread is never held longer than the budget.
         var deadline = System.Diagnostics.Stopwatch.StartNew();
         var searchedNodeCount = 0;
         var complete = true;
         var allMatches = new List<DebugActionSearchMatch>();
-        foreach (var node in EnumerateDebugActionNodesBreadthFirst(includeHidden))
+        foreach (var node in EnumerateSearchCandidates(normalizedQuery, includeHidden, limit))
         {
             searchedNodeCount++;
             var match = TryCreateSearchMatch(node, normalizedQuery, supportedOnly, requiredTargetKind);
@@ -586,6 +587,62 @@ internal static class RimWorldDebugActions
         node.cachedCheckOn = null;
         node.DirtyLabelCache();
         PrepareNode(node);
+    }
+
+    private static IEnumerable<DebugActionNode> EnumerateSearchCandidates(string query, bool includeHidden, int limit)
+    {
+        if (!RimBridgeDebugActionIndex.IsCacheBacked
+            || !RimBridgeDebugActionIndex.TryGetSearchEntries(out var entries))
+        {
+            return RimBridgeDebugActionIndex.TryGetOrderedNodes(out _)
+                ? EnumerateDebugActionNodes(includeHidden)
+                : EnumerateDebugActionNodesBreadthFirst(includeHidden);
+        }
+
+        var candidateCap = Math.Max(limit * 4, 200);
+        return ResolveCandidateEntries(entries, query, includeHidden, candidateCap);
+    }
+
+    private static IEnumerable<DebugActionNode> ResolveCandidateEntries(
+        List<RimBridgeDebugActionCache.Entry> entries,
+        string query,
+        bool includeHidden,
+        int candidateCap)
+    {
+        var queryLower = query.ToLowerInvariant();
+        var resolved = 0;
+
+        foreach (var entry in entries)
+        {
+            if (resolved >= candidateCap)
+                yield break;
+
+            if (!EntryMatches(entry, queryLower))
+                continue;
+
+            if (!TryResolveNode(entry.Path, out var node, out _, out _))
+                continue;
+
+            if (!includeHidden && !node.VisibleNow)
+                continue;
+
+            resolved++;
+            yield return node;
+        }
+    }
+
+    private static bool EntryMatches(RimBridgeDebugActionCache.Entry entry, string queryLower)
+    {
+        return ContainsIgnoreCase(entry.Path, queryLower)
+            || ContainsIgnoreCase(entry.Label, queryLower)
+            || ContainsIgnoreCase(entry.Category, queryLower)
+            || ContainsIgnoreCase(entry.ActionType, queryLower);
+    }
+
+    private static bool ContainsIgnoreCase(string value, string queryLower)
+    {
+        return !string.IsNullOrEmpty(value)
+            && value.IndexOf(queryLower, StringComparison.OrdinalIgnoreCase) >= 0;
     }
 
     private static IEnumerable<DebugActionNode> EnumerateDebugActionNodes(bool includeHidden)
