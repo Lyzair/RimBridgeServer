@@ -24,6 +24,19 @@ internal sealed class DiagnosticsCapabilityModule
         return new { message = "pong", timestamp = DateTime.UtcNow };
     }
 
+    /// <summary>
+    /// Snapshot of the loaded game.
+    ///
+    /// A null check on <see cref="Current.Game"/> is not enough to decide whether the selection is
+    /// readable. RimWorld's new-game page chain constructs the Game object on the scenario page, so
+    /// from there until the map finishes generating <c>Current.Game</c> is non-null while
+    /// <c>Current.ProgramState</c> is still <see cref="ProgramState.Entry"/>. In that window
+    /// <c>Find.Selector</c> goes through <c>Find.MapUI</c>, which casts the UI root to
+    /// <c>UIRoot_Play</c> - and the root is still <c>UIRoot_Entry</c>, so it throws
+    /// InvalidCastException and the whole capability fails. Gate on ProgramState instead and report
+    /// the partial state rather than erroring, so callers can use this tool while a game is being
+    /// set up.
+    /// </summary>
     public object GetGameInfo()
     {
         var currentGame = Current.Game;
@@ -32,9 +45,23 @@ internal sealed class DiagnosticsCapabilityModule
             return new { status = "no_game", message = "No game is currently loaded" };
         }
 
+        if (Current.ProgramState != ProgramState.Playing)
+        {
+            return new
+            {
+                status = "game_initializing",
+                message = "A game exists but play has not started; selection and map UI are unavailable.",
+                programState = Current.ProgramState.ToString(),
+                ticksGame = currentGame.tickManager?.TicksGame ?? 0,
+                mapCount = currentGame.Maps?.Count ?? 0,
+                selectedPawns = Array.Empty<string>()
+            };
+        }
+
         return new
         {
             status = "game_loaded",
+            programState = Current.ProgramState.ToString(),
             ticksGame = currentGame.tickManager.TicksGame,
             mapCount = currentGame.Maps?.Count ?? 0,
             selectedPawns = Find.Selector.SelectedPawns.Select(pawn => pawn.Name?.ToStringShort ?? pawn.LabelShort).ToList()
