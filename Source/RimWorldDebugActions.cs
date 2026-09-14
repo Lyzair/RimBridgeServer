@@ -35,11 +35,17 @@ internal static class RimWorldDebugActions
         return RimBridgeDebugActionIndex.StatusResponse();
     }
 
-    public static object RebuildDebugActionIndexResponse(bool? enabled = null)
+    public static object RebuildDebugActionIndexResponse(bool? enabled = null, int? maxDepth = null)
     {
-        if (enabled.HasValue && RimBridgeServerMod.Settings != null)
+        if ((enabled.HasValue || maxDepth.HasValue) && RimBridgeServerMod.Settings != null)
         {
-            RimBridgeServerMod.Settings.warmDebugActionIndex = enabled.Value;
+            if (enabled.HasValue)
+                RimBridgeServerMod.Settings.warmDebugActionIndex = enabled.Value;
+            if (maxDepth.HasValue)
+                RimBridgeServerMod.Settings.debugActionIndexMaxDepth = UnityEngine.Mathf.Clamp(
+                    maxDepth.Value,
+                    0,
+                    RimBridgeSettings.MaximumDebugActionIndexMaxDepth);
             RimBridgeServerMod.Settings.Write();
         }
 

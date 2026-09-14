@@ -7,9 +7,9 @@ internal sealed class DebugActionsCapabilityModule
         return RimWorldDebugActions.DebugActionIndexStatusResponse();
     }
 
-    public object SetDebugActionIndexWarmup(bool? enabled = null)
+    public object SetDebugActionIndexWarmup(bool? enabled = null, int? maxDepth = null)
     {
-        return RimWorldDebugActions.RebuildDebugActionIndexResponse(enabled);
+        return RimWorldDebugActions.RebuildDebugActionIndexResponse(enabled, maxDepth);
     }
 
     public object ListDebugActionRoots(bool includeHidden = false)
