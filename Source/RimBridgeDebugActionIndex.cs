@@ -354,6 +354,7 @@ internal static class RimBridgeDebugActionIndex
             return;
         }
 
+        Exception expansionFailure = null;
         try
         {
             _expandingSlice = true;
@@ -362,13 +363,18 @@ internal static class RimBridgeDebugActionIndex
         }
         catch (Exception ex)
         {
-            _skippedNodeCount++;
-            Log.Warning($"[RimBridge] Skipped debug-action node '{node.label}' while indexing: {ex.Message}");
-            return;
+            expansionFailure = ex;
         }
         finally
         {
             _expandingSlice = false;
+        }
+
+        if (expansionFailure != null)
+        {
+            _skippedNodeCount++;
+            Log.Warning($"[RimBridge] Skipped debug-action node '{node.label}' while indexing: {expansionFailure.Message}");
+            return;
         }
 
         RecordLocked(node);
