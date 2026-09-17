@@ -120,6 +120,8 @@ public sealed class CapabilityRegistry
             ? new Dictionary<string, object>(arguments, StringComparer.Ordinal)
             : [];
 
+        ValidateArguments(descriptor, invocationArguments);
+
         var metadata = new Dictionary<string, object>(StringComparer.Ordinal)
         {
             ["requestedId"] = idOrAlias,
@@ -284,6 +286,29 @@ public sealed class CapabilityRegistry
             throw new InvalidOperationException($"Capability alias '{alias}' is already registered for '{existingId}'.");
 
         _idsByAlias[alias] = descriptorId;
+    }
+
+    private static void ValidateArguments(CapabilityDescriptor descriptor, Dictionary<string, object> arguments)
+    {
+        var declared = descriptor.Parameters;
+        if (declared == null || declared.Count == 0)
+            return;
+
+        // Unknown names are not rejected here: AddUnknownArgumentWarning reports them on the result envelope.
+        var missing = declared
+            .Where(parameter => parameter.Required && !arguments.ContainsKey(parameter.Name))
+            .Select(parameter => parameter.Name)
+            .ToList();
+        if (missing.Count > 0)
+        {
+            throw new ArgumentException(
+                $"Capability '{descriptor.Id}' requires {Join(missing)}, which {(missing.Count == 1 ? "was" : "were")} not supplied.");
+        }
+    }
+
+    private static string Join(IEnumerable<string> names)
+    {
+        return string.Join(", ", names.Select(name => $"'{name}'"));
     }
 
     private RimBridgeCapabilityRegistration ResolveRegistration(string idOrAlias)

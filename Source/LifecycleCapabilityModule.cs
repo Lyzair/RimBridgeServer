@@ -799,6 +799,9 @@ internal sealed class LifecycleCapabilityModule
 
     public object SpawnThing(string defName, int x, int z, int stackCount = 1)
     {
+        if (RimBridgeMultiplayerGuard.InSession())
+            return new { success = false, message = RimBridgeMultiplayerGuard.Refusal("rimworld/spawn_thing", "spawns through GenSpawn.Spawn, which Multiplayer does not sync") };
+
         var map = RimWorldState.CurrentMapOrThrow();
         var cell = new IntVec3(x, 0, z);
         if (!cell.InBounds(map))
