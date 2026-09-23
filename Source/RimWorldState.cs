@@ -322,7 +322,7 @@ internal static class RimWorldState
             kindDef = pawn.kindDef?.defName,
             name = pawn.Name?.ToStringShort ?? pawn.LabelShort,
             fullName = pawn.Name?.ToStringFull ?? pawn.LabelCap,
-            label = pawn.LabelCap,
+            label = pawn.LabelCap.StripTags(),
             selected = Find.Selector.IsSelected(pawn),
             drafted = pawn.drafter?.Drafted ?? false,
             downed = pawn.Downed,
