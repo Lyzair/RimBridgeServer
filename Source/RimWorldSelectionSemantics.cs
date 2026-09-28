@@ -580,7 +580,7 @@ internal static class RimWorldSelectionSemantics
         return selectedObject switch
         {
             Pawn pawn => pawn.Name?.ToStringShort ?? pawn.LabelShort,
-            Thing thing => thing.LabelCap,
+            Thing thing => thing.LabelCap.StripTags(),
             Zone zone => zone.InspectLabel,
             Plan plan => plan.InspectLabel,
             _ => selectedObject?.ToString()
