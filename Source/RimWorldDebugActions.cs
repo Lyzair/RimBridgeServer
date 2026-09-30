@@ -119,7 +119,7 @@ internal static class RimWorldDebugActions
             score = match.Score,
             matchFields = match.MatchFields,
             path = match.Path,
-            node = DescribeNode(match.Node)
+            node = DescribeNode(match.Node, evaluateLabel: false)
         }, out var page);
 
         return new
@@ -694,7 +694,7 @@ internal static class RimWorldDebugActions
         var score = 0;
 
         score += ScoreField(node.Path, query, queryLower, "path", 400, 1000, matchFields);
-        score += ScoreField(node.LabelNow, query, queryLower, "label", 350, 900, matchFields);
+        score += ScoreField(node.label, query, queryLower, "label", 350, 900, matchFields);
         score += ScoreField(node.category, query, queryLower, "category", 200, 500, matchFields);
         score += ScoreField(node.sourceAttribute?.name, query, queryLower, "source.name", 180, 450, matchFields);
         score += ScoreField(node.sourceAttribute?.category, query, queryLower, "source.category", 160, 425, matchFields);
@@ -706,7 +706,7 @@ internal static class RimWorldDebugActions
             new[]
             {
                 node.Path,
-                node.LabelNow,
+                node.label,
                 node.category,
                 node.sourceAttribute?.name,
                 node.sourceAttribute?.category,
@@ -754,7 +754,7 @@ internal static class RimWorldDebugActions
         return 0;
     }
 
-    private static object DescribeNode(DebugActionNode node, string tabDefName = null)
+    private static object DescribeNode(DebugActionNode node, string tabDefName = null, bool evaluateLabel = true)
     {
         PrepareStaticNode(node);
         var expandable = IsUnexpandedGenerated(node);
@@ -773,7 +773,7 @@ internal static class RimWorldDebugActions
         {
             path = node.Path,
             parentPath = node.parent?.Path,
-            label = node.LabelNow,
+            label = evaluateLabel ? node.LabelNow : node.label,
             category = node.category ?? attribute?.category,
             actionType = node.actionType.ToString(),
             isRoot = node.IsRoot,
