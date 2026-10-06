@@ -87,6 +87,8 @@ internal static class RimWorldDebugActions
         if (limit <= 0)
             limit = 50;
 
+        FailedNodeSetups.Clear();
+
         // Generated submenus stay closed (see IsUnexpandedGenerated), which keeps the walk small. Breadth-first
         // order and the deadline remain as a guard for mod lists whose static tree is still large: shallow
         // actions are found first and the main thread is never held longer than the budget.
@@ -138,7 +140,8 @@ internal static class RimWorldDebugActions
             searchedNodeCount,
             searchHint = complete ? null : $"Searched the {searchedNodeCount} shallowest debug actions within {SearchTimeBudgetMs / 1000} s before the time budget ran out. Use a more specific query, list_debug_action_children on the relevant root, or a dedicated tool such as rimworld/spawn_thing.",
             page,
-            matches
+            matches,
+            skippedNodeCount = FailedNodeSetups.Count
         };
     }
 
@@ -567,13 +570,59 @@ internal static class RimWorldDebugActions
         Dialog_Debug.TrySetupNodeGraph();
     }
 
+    // Paths whose child setup threw during the current search; reset per search and reported as
+    // skippedNodeCount. Some vanilla child getters need a world or map (e.g. the ritual-siege
+    // incident action throws at the main menu), and one of them must not fail the whole tree.
+    private static readonly HashSet<string> FailedNodeSetups = new(StringComparer.Ordinal);
+
+    // Paths already warned about, so a repeated search does not repeat the same log line.
+    private static readonly HashSet<string> WarnedNodeSetups = new(StringComparer.Ordinal);
+
     private static void PrepareNode(DebugActionNode node)
     {
-        if (node == null)
+        if (TryPrepareNode(node, out var failure) || failure == null)
             return;
 
-        node.TrySetupChildren();
-        node.TrySort();
+        var key = node.Path ?? node.label ?? string.Empty;
+        FailedNodeSetups.Add(key);
+        if (WarnedNodeSetups.Add(key))
+            Log.Warning($"[RimBridge] Skipped the children of debug action '{key}': {failure.GetType().Name}: {failure.Message}");
+    }
+
+    // TrySetupChildren marks a node as set up only after its child getter finished, so a getter
+    // that throws leaves the children it already added and is retried on the next call. Drop
+    // those partial children: a later attempt (once a map exists) then rebuilds them once
+    // instead of appending duplicates.
+    internal static bool TryPrepareNode(DebugActionNode node, out Exception failure)
+    {
+        failure = null;
+        if (node == null)
+            return false;
+
+        var childCountBefore = node.children?.Count ?? 0;
+        try
+        {
+            node.TrySetupChildren();
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+            if (node.children != null && node.children.Count > childCountBefore)
+                node.children.RemoveRange(childCountBefore, node.children.Count - childCountBefore);
+            return false;
+        }
+
+        try
+        {
+            node.TrySort();
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+            return false;
+        }
+
+        return true;
     }
 
     // Opening a childGetter node runs game code (a quest script's submenu test-runs the
