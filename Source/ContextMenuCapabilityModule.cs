@@ -433,6 +433,8 @@ internal sealed class ContextMenuCapabilityModule
             modifiers = dispatchOptions.ModifiersText,
             openedWindowTypes = after.Windows.Where(window => !beforeIds.Contains(window.Type + "#" + window.Id)).Select(window => window.Type).Distinct().ToList(),
             closedWindowTypes = before.Windows.Where(window => !afterIds.Contains(window.Type + "#" + window.Id)).Select(window => window.Type).Distinct().ToList(),
+            deliveredToWindowTypes = dispatch.DeliveredWindowTypes,
+            undeliveredWindowTypes = dispatch.UndeliveredWindowTypes.Count == 0 ? null : dispatch.UndeliveredWindowTypes,
             message = dispatch.Message
         };
     }

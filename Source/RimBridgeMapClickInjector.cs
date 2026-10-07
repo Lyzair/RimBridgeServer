@@ -18,6 +18,12 @@ internal sealed class MapClickDispatchResult
     public ContextMenuSnapshot Snapshot { get; set; }
 
     public string GestureKind { get; set; } = "click";
+
+    // Screen-space gestures: windows the injected events were handed to, and windows under the
+    // point that never received one (an empty list is the expected case).
+    public List<string> DeliveredWindowTypes { get; set; } = [];
+
+    public List<string> UndeliveredWindowTypes { get; set; } = [];
 }
 
 internal sealed class MapClickDispatchOptions
@@ -96,6 +102,19 @@ internal static class RimBridgeMapClickInjector
 
         public bool Settled => Options.SettleFrames > 0;
 
+        // Set by the Root.OnGUI prefix for the pass it injects into, so the UIRoot prefix of the
+        // same pass injects too, whatever event Root already replaced.
+        public bool InjectingThisPass { get; set; }
+
+        // Window under the point for the pass being injected. When set, only that window's
+        // callback gets the event; the UIRoot body keeps its real Layout pass so the window
+        // stack registers and lays out its windows as usual.
+        public Window WindowTargetThisPass { get; set; }
+
+        public HashSet<string> DeliveredWindowTypes { get; } = [];
+
+        public HashSet<string> UndeliveredWindowTypes { get; } = [];
+
         public TaskCompletionSource<MapClickDispatchResult> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -122,8 +141,38 @@ internal static class RimBridgeMapClickInjector
 
         public Event PreviousEvent { get; set; }
 
+        public Event InjectedEvent { get; set; }
+
         public EventType ObservedRawType { get; set; }
     }
+
+    internal sealed class WindowInjectionState
+    {
+        public bool Active { get; set; }
+
+        public Event PreviousEvent { get; set; }
+    }
+
+    // Unity runs GUI.Window callbacks outside the MonoBehaviour OnGUI body - for a Layout pass
+    // after it returns - so they never see an event swapped in and restored around
+    // UIRoot.UIRootOnGUI. A screen gesture's event is kept here for the window under the point
+    // and handed to that window's InnerWindowOnGUI in the same pass (see the Window patch below).
+    private sealed class WindowPassEvent
+    {
+        public MapClickRequest Request { get; set; }
+
+        public Event Event { get; set; }
+
+        public int Frame { get; set; }
+
+        public Window Target { get; set; }
+
+        public Vector2 ScreenPositionInverted { get; set; }
+
+        public bool Consumed { get; set; }
+    }
+
+    private static WindowPassEvent _windowPassEvent;
 
     internal sealed class RootInjectionState
     {
@@ -260,13 +309,30 @@ internal static class RimBridgeMapClickInjector
             var request = _pendingRequest;
             if (request.Settled)
             {
-                if (IsPassingThroughLocked(request))
+                FlushUndeliveredWindowEventLocked();
+
+                // Only the frame's Layout pass is injected into: window callbacks of that pass run
+                // after the OnGUI body, where the kept event can still reach them. A kept event no
+                // window took is logged and reported as undeliveredWindowTypes.
+                if (IsPassingThroughLocked(request) || Event.current?.rawType != EventType.Layout)
                 {
                     EnsurePointerState(request);
                     return;
                 }
 
                 MarkSettledInjection(request);
+                request.InjectingThisPass = true;
+                request.WindowTargetThisPass = Find.WindowStack?.GetWindowAt(GetCurrentMousePosition(request));
+                if (request.WindowTargetThisPass != null)
+                {
+                    EnsurePointerState(request);
+                    state = new RootInjectionState
+                    {
+                        Active = true,
+                        PreviousEvent = Event.current
+                    };
+                    return;
+                }
             }
 
             EnsurePointerState(request);
@@ -290,6 +356,15 @@ internal static class RimBridgeMapClickInjector
 
         if (Current.ProgramState != ProgramState.Playing)
             AdvanceKeyPhaseAfterInjection();
+
+        lock (Sync)
+        {
+            if (_pendingRequest != null)
+            {
+                _pendingRequest.InjectingThisPass = false;
+                _pendingRequest.WindowTargetThisPass = null;
+            }
+        }
     }
 
     public static void BeginUiRootInjection(ref InjectionState state)
@@ -326,7 +401,7 @@ internal static class RimBridgeMapClickInjector
             var request = _pendingRequest;
             if (request.Settled)
             {
-                if (IsPassingThroughLocked(request))
+                if (!request.InjectingThisPass)
                 {
                     EnsurePointerState(request);
                     state = new InjectionState
@@ -363,10 +438,12 @@ internal static class RimBridgeMapClickInjector
             {
                 Active = true,
                 PreviousEvent = currentEvent,
+                InjectedEvent = injectedEvent,
                 ObservedRawType = injectedEvent.rawType
             };
 
-            Event.current = injectedEvent;
+            if (!request.Settled || request.WindowTargetThisPass == null)
+                Event.current = injectedEvent;
         }
     }
 
@@ -398,8 +475,13 @@ internal static class RimBridgeMapClickInjector
 
             if (pendingRequest.Settled)
             {
+                if (!state.PassThrough && state.InjectedEvent != null)
+                    KeepEventForWindowLocked(pendingRequest, state.InjectedEvent);
+
                 if (!AdvanceSettledPhase(pendingRequest, state.PassThrough))
                     return;
+
+                FlushUndeliveredWindowEventLocked();
 
                 completedResult = TryBuildCompletionResultFromOpenMenu(pendingRequest, out var menuResult)
                     ? menuResult
@@ -412,6 +494,9 @@ internal static class RimBridgeMapClickInjector
                 if (completedResult.Snapshot == null)
                     RimBridgeContextMenus.Clear();
 
+                completedResult.DeliveredWindowTypes = pendingRequest.DeliveredWindowTypes.OrderBy(type => type).ToList();
+                completedResult.UndeliveredWindowTypes = pendingRequest.UndeliveredWindowTypes.OrderBy(type => type).ToList();
+                _windowPassEvent = null;
                 ReleasePointerOverride(pendingRequest);
                 _pendingRequest = null;
                 pendingRequest.Completion.TrySetResult(completedResult);
@@ -551,6 +636,84 @@ internal static class RimBridgeMapClickInjector
         };
         _pendingRequest = request;
         return request;
+    }
+
+    private static void KeepEventForWindowLocked(MapClickRequest request, Event injectedEvent)
+    {
+        FlushUndeliveredWindowEventLocked();
+
+        var position = GetCurrentMousePosition(request);
+        var target = request.WindowTargetThisPass;
+        if (target == null)
+            return;
+
+        _windowPassEvent = new WindowPassEvent
+        {
+            Request = request,
+            Event = new Event(injectedEvent),
+            Frame = Time.frameCount,
+            Target = target,
+            ScreenPositionInverted = position
+        };
+    }
+
+    private static void FlushUndeliveredWindowEventLocked()
+    {
+        var kept = _windowPassEvent;
+        if (kept == null || kept.Frame == Time.frameCount && !kept.Consumed)
+            return;
+
+        if (!kept.Consumed)
+        {
+            kept.Request.UndeliveredWindowTypes.Add(kept.Target.GetType().Name);
+            Log.Warning($"[RimBridge] UI gesture: {kept.Event.type} kept for window {kept.Target.GetType().Name} was never handed to it.");
+        }
+
+        _windowPassEvent = null;
+    }
+
+    public static void BeginWindowInjection(Window window, ref WindowInjectionState state)
+    {
+        state = null;
+
+        lock (Sync)
+        {
+            var kept = _windowPassEvent;
+            if (kept == null
+                || kept.Consumed
+                || kept.Frame != Time.frameCount
+                || !ReferenceEquals(kept.Target, window)
+                || Event.current?.rawType != EventType.Layout)
+            {
+                return;
+            }
+
+            // The window callback runs inside the window's GUI clip; native widgets read the
+            // event's own mousePosition, so it has to be window-local here.
+            var clipOrigin = UI.GUIToScreenPoint(Vector2.zero);
+            var injected = new Event(kept.Event)
+            {
+                mousePosition = kept.ScreenPositionInverted - clipOrigin
+            };
+
+            kept.Consumed = true;
+            kept.Request.DeliveredWindowTypes.Add(window.GetType().Name);
+            state = new WindowInjectionState
+            {
+                Active = true,
+                PreviousEvent = Event.current
+            };
+            Event.current = injected;
+        }
+    }
+
+    public static void EndWindowInjection(WindowInjectionState state)
+    {
+        if (state == null || !state.Active)
+            return;
+
+        state.Active = false;
+        Event.current = state.PreviousEvent;
     }
 
     private static bool IsPassingThroughLocked(MapClickRequest request)
@@ -853,6 +1016,21 @@ internal static class Root_OnGUI_MapClickInjection_Patch
     public static void Postfix(RimBridgeMapClickInjector.RootInjectionState __state)
     {
         RimBridgeMapClickInjector.EndRootOnGuiInjection(__state);
+    }
+}
+
+[HarmonyPatch(typeof(Window), nameof(Window.InnerWindowOnGUI))]
+internal static class Window_InnerWindowOnGUI_ScreenGestureInjection_Patch
+{
+    [HarmonyPriority(Priority.First)]
+    public static void Prefix(Window __instance, ref RimBridgeMapClickInjector.WindowInjectionState __state)
+    {
+        RimBridgeMapClickInjector.BeginWindowInjection(__instance, ref __state);
+    }
+
+    public static void Finalizer(RimBridgeMapClickInjector.WindowInjectionState __state)
+    {
+        RimBridgeMapClickInjector.EndWindowInjection(__state);
     }
 }
 
