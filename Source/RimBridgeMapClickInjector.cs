@@ -32,6 +32,12 @@ internal sealed class MapClickDispatchOptions
 
     public int HoldDurationMs { get; set; }
 
+    // Frames left uninjected after each phase, with the virtual pointer and button state held.
+    // Map gestures replace every UI pass until they finish (0); UI gestures need real Layout and
+    // Repaint passes in between, because widgets such as ReorderableWidget only notice a drag
+    // start or a release on Repaint.
+    public int SettleFrames { get; set; }
+
     public static MapClickDispatchOptions DefaultRightClick { get; } = new();
 }
 
@@ -42,7 +48,8 @@ internal static class RimBridgeMapClickInjector
         MouseDown = 0,
         Hold = 1,
         MouseDrag = 2,
-        MouseUp = 3
+        MouseUp = 3,
+        Settling = 4
     }
 
     private enum KeyPressPhase
@@ -75,6 +82,20 @@ internal static class RimBridgeMapClickInjector
 
         public int PointerToken { get; set; }
 
+        public bool ScreenSpace { get; set; }
+
+        public FloatMenu MenuBefore { get; set; }
+
+        public int PassThroughUntilFrame { get; set; } = -1;
+
+        public int DownInjectedFrame { get; set; } = -1;
+
+        public int DragInjectedFrame { get; set; } = -1;
+
+        public int UpInjectedFrame { get; set; } = -1;
+
+        public bool Settled => Options.SettleFrames > 0;
+
         public TaskCompletionSource<MapClickDispatchResult> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -96,6 +117,8 @@ internal static class RimBridgeMapClickInjector
     internal sealed class InjectionState
     {
         public bool Active { get; set; }
+
+        public bool PassThrough { get; set; }
 
         public Event PreviousEvent { get; set; }
 
@@ -156,7 +179,26 @@ internal static class RimBridgeMapClickInjector
         return request.Completion.Task.GetAwaiter().GetResult();
     }
 
+    // Screen-space gestures: positions are RimWorld UI logical pixels from the top-left corner,
+    // the space get_ui_layout reports screenRect in. The event replaces a whole UIRoot pass, so
+    // the window stack routes it like a real mouse event - whichever control is hit first wins.
+    public static MapClickDispatchResult DispatchScreenClick(Vector2 screenPositionInverted, string targetLabel, MapClickDispatchOptions options, int timeoutMs = 2000)
+    {
+        return DispatchGestureCore(() => QueueScreenRequest(screenPositionInverted, null, targetLabel, options), options, isDrag: false, timeoutMs);
+    }
+
+    public static MapClickDispatchResult DispatchScreenDrag(Vector2 startScreenPositionInverted, Vector2 endScreenPositionInverted, string targetLabel, MapClickDispatchOptions options, int timeoutMs = 2000)
+    {
+        return DispatchGestureCore(() => QueueScreenRequest(startScreenPositionInverted, endScreenPositionInverted, targetLabel, options), options, isDrag: true, timeoutMs);
+    }
+
     private static MapClickDispatchResult DispatchGesture(IntVec3 clickCell, IntVec3 endCell, string targetLabel, MapClickDispatchOptions options = null, int timeoutMs = 2000)
+    {
+        options ??= MapClickDispatchOptions.DefaultRightClick;
+        return DispatchGestureCore(() => QueueRequest(clickCell, endCell, targetLabel, options), options, endCell.IsValid, timeoutMs);
+    }
+
+    private static MapClickDispatchResult DispatchGestureCore(Func<MapClickRequest> queue, MapClickDispatchOptions options, bool isDrag, int timeoutMs)
     {
         options ??= MapClickDispatchOptions.DefaultRightClick;
         timeoutMs = NormalizeTimeout(timeoutMs, options.HoldDurationMs);
@@ -164,7 +206,7 @@ internal static class RimBridgeMapClickInjector
         MapClickRequest request;
         try
         {
-            request = RimBridgeMainThread.Invoke(() => QueueRequest(clickCell, endCell, targetLabel, options), timeoutMs: 5000);
+            request = RimBridgeMainThread.Invoke(queue, timeoutMs: 5000);
         }
         catch (Exception ex)
         {
@@ -181,7 +223,7 @@ internal static class RimBridgeMapClickInjector
             return new MapClickDispatchResult
             {
                 Success = false,
-                Message = $"Timed out waiting {timeoutMs}ms for RimWorld to process the synthetic {options.ButtonName}-{(endCell.IsValid ? "drag" : "click")}."
+                Message = $"Timed out waiting {timeoutMs}ms for RimWorld to process the synthetic {options.ButtonName}-{(isDrag ? "drag" : "click")}."
             };
         }
 
@@ -216,6 +258,17 @@ internal static class RimBridgeMapClickInjector
                 return;
 
             var request = _pendingRequest;
+            if (request.Settled)
+            {
+                if (IsPassingThroughLocked(request))
+                {
+                    EnsurePointerState(request);
+                    return;
+                }
+
+                MarkSettledInjection(request);
+            }
+
             EnsurePointerState(request);
             var currentEvent = Event.current;
             Event.current = CreateInjectedEvent(request, currentEvent);
@@ -271,6 +324,23 @@ internal static class RimBridgeMapClickInjector
                 return;
 
             var request = _pendingRequest;
+            if (request.Settled)
+            {
+                if (IsPassingThroughLocked(request))
+                {
+                    EnsurePointerState(request);
+                    state = new InjectionState
+                    {
+                        Active = true,
+                        PassThrough = true,
+                        PreviousEvent = Event.current
+                    };
+                    return;
+                }
+
+                MarkSettledInjection(request);
+            }
+
             EnsurePointerState(request);
 
             var currentEvent = Event.current;
@@ -325,6 +395,28 @@ internal static class RimBridgeMapClickInjector
         {
             if (!ReferenceEquals(_pendingRequest, pendingRequest) || pendingRequest == null)
                 return;
+
+            if (pendingRequest.Settled)
+            {
+                if (!AdvanceSettledPhase(pendingRequest, state.PassThrough))
+                    return;
+
+                completedResult = TryBuildCompletionResultFromOpenMenu(pendingRequest, out var menuResult)
+                    ? menuResult
+                    : new MapClickDispatchResult
+                    {
+                        Success = true,
+                        GestureKind = pendingRequest.IsDrag ? "drag" : "click",
+                        Message = BuildCompletionMessage(pendingRequest.Options, pendingRequest.IsDrag, menuRemainedOpen: false)
+                    };
+                if (completedResult.Snapshot == null)
+                    RimBridgeContextMenus.Clear();
+
+                ReleasePointerOverride(pendingRequest);
+                _pendingRequest = null;
+                pendingRequest.Completion.TrySetResult(completedResult);
+                return;
+            }
 
             if (pendingRequest.Phase == MapClickPhase.Hold && TryBuildCompletionResultFromOpenMenu(pendingRequest, out completedResult))
             {
@@ -436,6 +528,100 @@ internal static class RimBridgeMapClickInjector
         return request;
     }
 
+    private static MapClickRequest QueueScreenRequest(Vector2 startScreenPositionInverted, Vector2? endScreenPositionInverted, string targetLabel, MapClickDispatchOptions options)
+    {
+        if (Current.ProgramState != ProgramState.Playing || Current.Game == null)
+            throw new InvalidOperationException("UI gestures are injected through the in-game UI root; RimWorld must be running a game.");
+        if (_pendingRequest != null)
+            throw new InvalidOperationException("A synthetic mouse gesture is already pending.");
+        if (_pendingKeyRequest != null)
+            throw new InvalidOperationException("A synthetic key press is already pending.");
+
+        RimBridgeContextMenus.Clear();
+
+        var request = new MapClickRequest
+        {
+            TargetLabel = targetLabel ?? string.Empty,
+            ScreenPositionInverted = startScreenPositionInverted,
+            EndScreenPositionInverted = endScreenPositionInverted ?? startScreenPositionInverted,
+            IsDrag = endScreenPositionInverted.HasValue,
+            Options = options ?? MapClickDispatchOptions.DefaultRightClick,
+            ScreenSpace = true,
+            MenuBefore = Find.WindowStack?.FloatMenu
+        };
+        _pendingRequest = request;
+        return request;
+    }
+
+    private static bool IsPassingThroughLocked(MapClickRequest request)
+    {
+        if (request.Phase == MapClickPhase.Settling)
+            return true;
+
+        if (request.Phase == MapClickPhase.Hold)
+        {
+            if (Time.frameCount <= request.PassThroughUntilFrame || unchecked(Environment.TickCount - request.HoldUntilTicks) < 0)
+                return true;
+
+            request.Phase = MapClickPhase.MouseUp;
+            return false;
+        }
+
+        return Time.frameCount <= request.PassThroughUntilFrame;
+    }
+
+    private static void MarkSettledInjection(MapClickRequest request)
+    {
+        var frame = Time.frameCount;
+        request.PhaseInjectedFrame = frame;
+        switch (request.Phase)
+        {
+            case MapClickPhase.MouseDown:
+                request.DownInjectedFrame = frame;
+                break;
+            case MapClickPhase.MouseDrag:
+                request.DragInjectedFrame = frame;
+                break;
+            case MapClickPhase.MouseUp:
+                request.UpInjectedFrame = frame;
+                break;
+        }
+    }
+
+    // Returns true once the gesture is complete: after the release plus its settle frames.
+    private static bool AdvanceSettledPhase(MapClickRequest request, bool passThrough)
+    {
+        var frame = Time.frameCount;
+        if (passThrough)
+            return request.Phase == MapClickPhase.Settling && frame > request.PassThroughUntilFrame;
+
+        switch (request.Phase)
+        {
+            case MapClickPhase.MouseDown:
+                request.Phase = request.IsDrag ? MapClickPhase.MouseDrag : HoldOrRelease(request);
+                break;
+            case MapClickPhase.MouseDrag:
+                request.Phase = HoldOrRelease(request);
+                break;
+            case MapClickPhase.MouseUp:
+                request.Phase = MapClickPhase.Settling;
+                break;
+        }
+
+        request.PhaseInjectedFrame = -1;
+        request.PassThroughUntilFrame = frame + request.Options.SettleFrames;
+        return false;
+    }
+
+    private static MapClickPhase HoldOrRelease(MapClickRequest request)
+    {
+        if (request.Options.HoldDurationMs <= 0)
+            return MapClickPhase.MouseUp;
+
+        request.HoldUntilTicks = unchecked(Environment.TickCount + request.Options.HoldDurationMs);
+        return MapClickPhase.Hold;
+    }
+
     private static void CancelPendingRequest()
     {
         lock (Sync)
@@ -505,6 +691,21 @@ internal static class RimBridgeMapClickInjector
             request.PointerToken = RimBridgeVirtualPointer.PushTransientOverride(mousePosition);
         else
             RimBridgeVirtualPointer.UpdateTransientOverride(request.PointerToken, mousePosition);
+
+        if (request.Settled)
+        {
+            // Keyed on the frames the down/up events were injected in, so the uninjected passes
+            // of the same frame still read GetMouseButtonDown/Up, and the frames in between read
+            // the button as held.
+            var frame = Time.frameCount;
+            RimBridgeVirtualPointer.SetSyntheticMouseState(
+                request.Options.Button,
+                mousePosition,
+                buttonHeld: request.DownInjectedFrame >= 0 && request.UpInjectedFrame < 0,
+                buttonDown: request.DownInjectedFrame == frame,
+                buttonUp: request.UpInjectedFrame == frame);
+            return;
+        }
 
         var buttonHeld = request.Phase != MapClickPhase.MouseUp;
         var buttonDown = request.Phase == MapClickPhase.MouseDown && request.PhaseInjectedFrame < 0;
@@ -585,6 +786,8 @@ internal static class RimBridgeMapClickInjector
         var floatMenu = Find.WindowStack?.FloatMenu;
         if (floatMenu == null)
             return false;
+        if (request.ScreenSpace && ReferenceEquals(floatMenu, request.MenuBefore))
+            return false;
 
         floatMenu.vanishIfMouseDistant = false;
         var options = ExtractOptions(floatMenu);
@@ -611,6 +814,9 @@ internal static class RimBridgeMapClickInjector
 
     private static Vector2 GetCurrentMousePosition(MapClickRequest request)
     {
+        if (request.Settled)
+            return request.IsDrag && request.DragInjectedFrame >= 0 ? request.EndScreenPositionInverted : request.ScreenPositionInverted;
+
         return request.Phase == MapClickPhase.MouseDrag || request.Phase == MapClickPhase.MouseUp || request.Phase == MapClickPhase.Hold && request.IsDrag
             ? request.EndScreenPositionInverted
             : request.ScreenPositionInverted;

@@ -375,6 +375,8 @@ Playback default: RimWorld's private `TickManager.UltraSpeedBoost` is left off, 
 - `rimworld/click_ui_target` - Activate an actionable UI control target returned by `rimworld/get_ui_layout` on the next real draw frame
 - `rimworld/set_text_field` - Write text into a text_field `ui-element` target returned by `rimworld/get_ui_layout`, either instantly or typed character by character through the live widget path
 - `rimworld/press_key` - Dispatch a synthetic key press through RimWorld's root OnGUI pass, or into the contents of one window
+- `rimworld/right_click_ui_target` - Right-click (or click with another button) a `ui-element` target from `rimworld/get_ui_layout`, or an explicit screen point, as a real screen-level mouse event
+- `rimworld/drag_ui_target` - Drag with the mouse from one `ui-element` target or screen point to another, as real screen-level mouse down/drag/up events
 - `rimworld/scroll_ui_target` - Scroll a scroll_view `ui-element` target returned by `rimworld/get_ui_layout` on the next real draw frame
 - `rimworld/set_slider_value` - Set a slider `ui-element` target returned by `rimworld/get_ui_layout` to a value on the next real draw frame
 - `rimworld/click_ui_point` - Click a point inside a window, for controls that `rimworld/get_ui_layout` does not list as actionable

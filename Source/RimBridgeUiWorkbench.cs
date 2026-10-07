@@ -174,6 +174,8 @@ internal static partial class RimBridgeUiWorkbench
         public int Button { get; set; }
 
         public EventModifiers Modifiers { get; set; }
+
+        public UiLayoutElementSnapshot OccludedBy { get; set; }
     }
 
     private sealed class ScrollRequest
@@ -543,7 +545,7 @@ internal static partial class RimBridgeUiWorkbench
             };
         }
 
-        return CreateClickResponse(targetId, before, after, request.Message, openedMenu);
+        return CreateClickResponse(targetId, before, after, request.Message, openedMenu, occludedBy: request.OccludedBy);
     }
 
     public static object SetTextFieldResponse(
@@ -1875,7 +1877,12 @@ internal static partial class RimBridgeUiWorkbench
         if (!string.Equals(expectedLabel, actualLabel, StringComparison.Ordinal))
             return false;
 
-        if (_pendingClick.ElementIndex == surface.ElementIndex)
+        // An index match alone is not enough: draw order can differ between the captured Repaint
+        // pass and the pass the click is injected into, and same-kind unlabeled controls
+        // (invisible buttons) are then indistinguishable. Require the same size as well.
+        if (_pendingClick.ElementIndex == surface.ElementIndex
+            && Math.Abs(_pendingClick.ScreenRect.Width - rect.width) <= 1f
+            && Math.Abs(_pendingClick.ScreenRect.Height - rect.height) <= 1f)
             return true;
 
         return MatchesShiftedElement(surface, _pendingClick.Depth, _pendingClick.ScreenRect, rect);
@@ -2024,7 +2031,8 @@ internal static partial class RimBridgeUiWorkbench
                 Depth = element.Depth,
                 Message = BuildClickMessage(surface, element),
                 Button = button,
-                Modifiers = modifiers
+                Modifiers = modifiers,
+                OccludedBy = FindOccluder(surface, element)
             };
             _pendingClick = request;
             return request;
@@ -2593,7 +2601,7 @@ internal static partial class RimBridgeUiWorkbench
         var described = ResponseBudget.TakePage(
             entries,
             offset,
-            entry => DescribeLayoutElement(entry.Element, inferredLabels.TryGetValue(entry.Element, out var inferred) ? inferred : default),
+            entry => DescribeLayoutElement(entry.Surface, entry.Element, inferredLabels.TryGetValue(entry.Element, out var inferred) ? inferred : default),
             out var page);
         var pageSurfaces = entries.Skip(Math.Max(0, offset)).Take(described.Count).Select(entry => entry.Surface).ToList();
 
@@ -2733,7 +2741,7 @@ internal static partial class RimBridgeUiWorkbench
         };
     }
 
-    private static object DescribeLayoutElement(UiLayoutElementSnapshot element, InferredText inferred = default)
+    private static object DescribeLayoutElement(UiLayoutSurfaceSnapshot surface, UiLayoutElementSnapshot element, InferredText inferred = default)
     {
         return new
         {
@@ -2754,6 +2762,7 @@ internal static partial class RimBridgeUiWorkbench
             disabled = element.Disabled,
             depth = element.Depth,
             parentTargetId = element.ParentTargetId,
+            occludedByTargetId = element.Actionable ? FindOccluder(surface, element)?.TargetId : null,
             screenRect = DescribeRect(element.ScreenRect),
             scroll = DescribeScroll(element.Scroll)
         };
@@ -2780,7 +2789,7 @@ internal static partial class RimBridgeUiWorkbench
         };
     }
 
-    private static object CreateClickResponse(string targetId, UiStateSnapshot before, UiStateSnapshot after, string message, ContextMenuSnapshot openedMenu = null, string command = "click_ui_target")
+    private static object CreateClickResponse(string targetId, UiStateSnapshot before, UiStateSnapshot after, string message, ContextMenuSnapshot openedMenu = null, string command = "click_ui_target", UiLayoutElementSnapshot occludedBy = null)
     {
         var beforeIds = new HashSet<string>(before.Windows.Select(window => window.Type + "#" + window.Id), StringComparer.Ordinal);
         var afterIds = new HashSet<string>(after.Windows.Select(window => window.Type + "#" + window.Id), StringComparer.Ordinal);
@@ -2820,8 +2829,85 @@ internal static partial class RimBridgeUiWorkbench
             },
             openedWindowTypes,
             closedWindowTypes,
-            openedMenu = RimBridgeContextMenus.DescribeMenu(openedMenu)
+            openedMenu = RimBridgeContextMenus.DescribeMenu(openedMenu),
+            occludedBy = DescribeOccluder(occludedBy)
         };
+    }
+
+    // The bridge activates the requested control directly, so it can reach a control a human
+    // cannot: IMGUI hands a mouse-down to the first control drawn under the pointer, and an
+    // earlier control overlapping this one's centre takes a real click instead.
+    private static UiLayoutElementSnapshot FindOccluder(UiLayoutSurfaceSnapshot surface, UiLayoutElementSnapshot element)
+    {
+        if (surface == null || element == null || element.ScreenRect == null)
+            return null;
+
+        var hit = FindFirstActionableAt(
+            surface,
+            element.ScreenRect.X + element.ScreenRect.Width / 2f,
+            element.ScreenRect.Y + element.ScreenRect.Height / 2f);
+        return hit == null || hit.ElementIndex >= element.ElementIndex ? null : hit;
+    }
+
+    private static UiLayoutElementSnapshot FindFirstActionableAt(UiLayoutSurfaceSnapshot surface, float x, float y)
+    {
+        foreach (var candidate in surface.Elements)
+        {
+            if (!candidate.Actionable || candidate.Disabled == true || candidate.ScreenRect == null)
+                continue;
+
+            var rect = candidate.ScreenRect;
+            if (x >= rect.X && x < rect.X + rect.Width && y >= rect.Y && y < rect.Y + rect.Height)
+                return candidate;
+        }
+
+        return null;
+    }
+
+    private static object DescribeOccluder(UiLayoutElementSnapshot occluder)
+    {
+        if (occluder == null)
+            return null;
+
+        return new
+        {
+            targetId = occluder.TargetId,
+            kind = occluder.Kind,
+            source = occluder.Source,
+            label = occluder.Label,
+            screenRect = new
+            {
+                x = occluder.ScreenRect.X,
+                y = occluder.ScreenRect.Y,
+                width = occluder.ScreenRect.Width,
+                height = occluder.ScreenRect.Height
+            },
+            note = "A real click at the target's centre reaches this earlier-drawn control first; the bridge activated the requested target directly."
+        };
+    }
+
+    // For a screen-level gesture at a point taken from a ui-element target: the first actionable
+    // control in that target's surface under the point, i.e. the one IMGUI hands the event to.
+    internal static object DescribeExpectedHit(string targetId, Vector2 screenPoint)
+    {
+        if (!UiLayoutTargetIds.TryParse(targetId, out var target) || target.Kind != UiLayoutTargetKind.Element)
+            return null;
+
+        lock (Sync)
+        {
+            if (!TryResolveTarget(target, out var surface, out var element) || element == null)
+                return null;
+
+            var hit = FindFirstActionableAt(surface, screenPoint.x, screenPoint.y);
+            return new
+            {
+                targetIsFirstHit = hit == null || string.Equals(hit.TargetId, element.TargetId, StringComparison.Ordinal),
+                firstHitTargetId = hit?.TargetId,
+                firstHitKind = hit?.Kind,
+                firstHitSource = hit?.Source,
+                firstHitLabel = hit?.Label
+            };
+        }
     }
 }
 

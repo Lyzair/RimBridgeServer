@@ -804,6 +804,42 @@ public class RimBridgeTools
         return InvokeAlias(Arguments((nameof(key), key), (nameof(character), character), (nameof(modifiers), modifiers), (nameof(timeoutMs), timeoutMs), (nameof(surfaceId), surfaceId)));
     }
 
+    [ReadmeTool("UI And Input", "Right-click (or click with another button) a ui-element target from rimworld/get_ui_layout, or an explicit screen point, as a real screen-level mouse event")]
+    [Tool("rimworld/right_click_ui_target", Description = "Right-click a ui-element target from rimworld/get_ui_layout, or an explicit screen point, as a real screen-level mouse down/up during a running game, so UI code that reads Event.current.button == 1 or Mouse.IsOver (row context menus, 'Paste bill here') sees it. Unlike rimworld/click_ui_target the event is not bound to one control: the first control drawn under the point takes it, as with a human click; start.expectedHit names that control for a ui-element target. A FloatMenu it opens is returned as menuId/options for rimworld/execute_context_menu_option.")]
+    public object RightClickUiTarget(
+        [ToolParameter(Description = "ui-element target id from rimworld/get_ui_layout (or a screen target id from rimworld/get_screen_targets); mutually exclusive with screenX/screenY")] string targetId = null,
+        [ToolParameter(Description = "Explicit screen x in RimWorld UI logical pixels from the left edge (the space of get_ui_layout screenRect)")] float? screenX = null,
+        [ToolParameter(Description = "Explicit screen y in RimWorld UI logical pixels from the top edge")] float? screenY = null,
+        [ToolParameter(Description = "Point inside the target rect: center, top, bottom, left, right, topLeft, topRight, bottomLeft, or bottomRight")] string anchor = "center",
+        [ToolParameter(Description = "Logical-pixel horizontal offset added to the resolved point")] float offsetX = 0f,
+        [ToolParameter(Description = "Logical-pixel vertical offset added to the resolved point")] float offsetY = 0f,
+        [ToolParameter(Description = "Mouse button: 'right' (default), 'left', or 'middle'")] string button = "right",
+        [ToolParameter(Description = "How long to hold the button before releasing it")] int holdDurationMs = 0,
+        [ToolParameter(Description = "Optional comma-, space-, or plus-separated event modifiers such as 'shift', 'ctrl', 'alt', or 'command'")] string modifiers = null,
+        [ToolParameter(Description = "Maximum time to wait for the gesture to be processed")] int timeoutMs = 2000)
+    {
+        return InvokeAlias(Arguments((nameof(targetId), targetId), (nameof(screenX), screenX), (nameof(screenY), screenY), (nameof(anchor), anchor), (nameof(offsetX), offsetX), (nameof(offsetY), offsetY), (nameof(button), button), (nameof(holdDurationMs), holdDurationMs), (nameof(modifiers), modifiers), (nameof(timeoutMs), timeoutMs)));
+    }
+
+    [ReadmeTool("UI And Input", "Drag with the mouse from one ui-element target or screen point to another, as real screen-level mouse down/drag/up events")]
+    [Tool("rimworld/drag_ui_target", Description = "Drag from a ui-element target (rimworld/get_ui_layout) or screen point to another during a running game, as real screen-level mouse down, drag and up events with real Layout/Repaint frames between them and the virtual pointer held at each end, so IMGUI drag handlers (bill-queue reordering, ReorderableWidget, mod drag-and-drop) see the gesture. The first control drawn under the start point receives the mouse-down, as with a human drag.")]
+    public object DragUiTarget(
+        [ToolParameter(Description = "Start ui-element target id; mutually exclusive with fromScreenX/fromScreenY")] string fromTargetId = null,
+        [ToolParameter(Description = "Start screen x in RimWorld UI logical pixels from the left edge")] float? fromScreenX = null,
+        [ToolParameter(Description = "Start screen y in RimWorld UI logical pixels from the top edge")] float? fromScreenY = null,
+        [ToolParameter(Description = "Point inside the start target rect: center, top, bottom, left, right, topLeft, topRight, bottomLeft, or bottomRight")] string fromAnchor = "center",
+        [ToolParameter(Description = "End ui-element target id; mutually exclusive with toScreenX/toScreenY")] string toTargetId = null,
+        [ToolParameter(Description = "End screen x in RimWorld UI logical pixels from the left edge")] float? toScreenX = null,
+        [ToolParameter(Description = "End screen y in RimWorld UI logical pixels from the top edge")] float? toScreenY = null,
+        [ToolParameter(Description = "Point inside the end target rect, same values as fromAnchor")] string toAnchor = "center",
+        [ToolParameter(Description = "Mouse button: 'left' (default), 'right', or 'middle'")] string button = "left",
+        [ToolParameter(Description = "How long to hold at the end point before releasing")] int holdDurationMs = 0,
+        [ToolParameter(Description = "Optional comma-, space-, or plus-separated event modifiers such as 'shift', 'ctrl', 'alt', or 'command'")] string modifiers = null,
+        [ToolParameter(Description = "Maximum time to wait for the gesture to be processed")] int timeoutMs = 2000)
+    {
+        return InvokeAlias(Arguments((nameof(fromTargetId), fromTargetId), (nameof(fromScreenX), fromScreenX), (nameof(fromScreenY), fromScreenY), (nameof(fromAnchor), fromAnchor), (nameof(toTargetId), toTargetId), (nameof(toScreenX), toScreenX), (nameof(toScreenY), toScreenY), (nameof(toAnchor), toAnchor), (nameof(button), button), (nameof(holdDurationMs), holdDurationMs), (nameof(modifiers), modifiers), (nameof(timeoutMs), timeoutMs)));
+    }
+
     [ReadmeTool("UI And Input", "Scroll a scroll_view ui-element target returned by rimworld/get_ui_layout on the next real draw frame")]
     [Tool("rimworld/scroll_ui_target", Description = "Scroll a scroll_view ui-element target returned by rimworld/get_ui_layout on the next real draw frame")]
     public object ScrollUiTarget(

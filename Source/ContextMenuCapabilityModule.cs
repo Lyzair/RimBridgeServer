@@ -236,6 +236,207 @@ internal sealed class ContextMenuCapabilityModule
             selectionAfter);
     }
 
+    // Frames each UI gesture phase is left to run uninjected (see MapClickDispatchOptions).
+    private const int UiGestureSettleFrames = 3;
+
+    private sealed class UiPoint
+    {
+        public string TargetId { get; set; }
+
+        public string Label { get; set; } = string.Empty;
+
+        public Vector2 Position { get; set; }
+
+        public object ExpectedHit { get; set; }
+    }
+
+    public object RightClickUiTarget(
+        string targetId = null,
+        float? screenX = null,
+        float? screenY = null,
+        string anchor = "center",
+        float offsetX = 0f,
+        float offsetY = 0f,
+        string button = "right",
+        int holdDurationMs = 0,
+        string modifiers = null,
+        int timeoutMs = DefaultTimeoutMs)
+    {
+        const string command = "right_click_ui_target";
+        if (!TryParseDispatchOptions(button, holdDurationMs, modifiers, out var dispatchOptions, out var failure))
+            return failure;
+        dispatchOptions.SettleFrames = UiGestureSettleFrames;
+
+        if (!TryResolveUiPoint(command, "", targetId, screenX, screenY, anchor, offsetX, offsetY, out var point, out failure))
+            return failure;
+
+        var before = RimBridgeMainThread.Invoke(RimWorldInput.GetUiState, timeoutMs: 5000);
+        var dispatch = RimBridgeMapClickInjector.DispatchScreenClick(point.Position, point.Label, dispatchOptions, timeoutMs);
+        var after = RimBridgeMainThread.Invoke(RimWorldInput.GetUiState, timeoutMs: 5000);
+        return CreateUiGestureResponse(command, dispatch, dispatchOptions, point, endPoint: null, before, after);
+    }
+
+    public object DragUiTarget(
+        string fromTargetId = null,
+        float? fromScreenX = null,
+        float? fromScreenY = null,
+        string fromAnchor = "center",
+        string toTargetId = null,
+        float? toScreenX = null,
+        float? toScreenY = null,
+        string toAnchor = "center",
+        string button = "left",
+        int holdDurationMs = 0,
+        string modifiers = null,
+        int timeoutMs = DefaultTimeoutMs)
+    {
+        const string command = "drag_ui_target";
+        if (!TryParseDispatchOptions(button, holdDurationMs, modifiers, out var dispatchOptions, out var failure))
+            return failure;
+        dispatchOptions.SettleFrames = UiGestureSettleFrames;
+
+        if (!TryResolveUiPoint(command, "from", fromTargetId, fromScreenX, fromScreenY, fromAnchor, 0f, 0f, out var start, out failure))
+            return failure;
+        if (!TryResolveUiPoint(command, "to", toTargetId, toScreenX, toScreenY, toAnchor, 0f, 0f, out var end, out failure))
+            return failure;
+
+        var before = RimBridgeMainThread.Invoke(RimWorldInput.GetUiState, timeoutMs: 5000);
+        var dispatch = RimBridgeMapClickInjector.DispatchScreenDrag(start.Position, end.Position, $"{start.Label} to {end.Label}", dispatchOptions, timeoutMs);
+        var after = RimBridgeMainThread.Invoke(RimWorldInput.GetUiState, timeoutMs: 5000);
+        return CreateUiGestureResponse(command, dispatch, dispatchOptions, start, end, before, after);
+    }
+
+    private static bool TryResolveUiPoint(
+        string command,
+        string prefix,
+        string targetId,
+        float? screenX,
+        float? screenY,
+        string anchor,
+        float offsetX,
+        float offsetY,
+        out UiPoint point,
+        out object failure)
+    {
+        point = null;
+        failure = null;
+        var targetName = string.IsNullOrEmpty(prefix) ? "targetId" : prefix + "TargetId";
+        var xName = string.IsNullOrEmpty(prefix) ? "screenX" : prefix + "ScreenX";
+        var yName = string.IsNullOrEmpty(prefix) ? "screenY" : prefix + "ScreenY";
+        var hasTarget = !string.IsNullOrWhiteSpace(targetId);
+        var hasScreen = screenX.HasValue || screenY.HasValue;
+
+        if (hasTarget == hasScreen)
+        {
+            failure = new { success = false, command, message = $"Provide exactly one of {targetName} or {xName}/{yName}." };
+            return false;
+        }
+
+        if (hasScreen)
+        {
+            if (!screenX.HasValue || !screenY.HasValue)
+            {
+                failure = new { success = false, command, message = $"{xName} and {yName} must be given together." };
+                return false;
+            }
+
+            var position = new Vector2(screenX.Value + offsetX, screenY.Value + offsetY);
+            point = new UiPoint { Position = position, Label = $"Screen ({position.x:0.##}, {position.y:0.##})" };
+            return true;
+        }
+
+        string error = null;
+        var resolved = RimBridgeMainThread.Invoke(() =>
+        {
+            if (!RimWorldTargeting.TryResolveClipArea(targetId, out var clipArea, out var resolveError))
+            {
+                error = string.IsNullOrWhiteSpace(resolveError) ? $"Target id '{targetId}' could not be resolved." : resolveError;
+                return null;
+            }
+
+            var position = RimWorldHover.ResolveRectPoint(clipArea.Rect, anchor, offsetX, offsetY);
+            return new UiPoint
+            {
+                TargetId = targetId,
+                Label = string.IsNullOrWhiteSpace(clipArea.Label) ? targetId : clipArea.Label,
+                Position = position,
+                ExpectedHit = RimBridgeUiWorkbench.DescribeExpectedHit(targetId, position)
+            };
+        }, timeoutMs: 5000);
+
+        if (resolved == null)
+        {
+            failure = new { success = false, command, message = error };
+            return false;
+        }
+
+        point = resolved;
+        return true;
+    }
+
+    private static object DescribeUiPoint(UiPoint point)
+    {
+        if (point == null)
+            return null;
+
+        return new
+        {
+            targetId = point.TargetId,
+            label = point.Label,
+            screenPosition = new { x = point.Position.x, y = point.Position.y },
+            expectedHit = point.ExpectedHit
+        };
+    }
+
+    private static object CreateUiGestureResponse(
+        string command,
+        MapClickDispatchResult dispatch,
+        MapClickDispatchOptions dispatchOptions,
+        UiPoint point,
+        UiPoint endPoint,
+        UiStateSnapshot before,
+        UiStateSnapshot after)
+    {
+        var isDrag = endPoint != null;
+        if (!dispatch.Success)
+        {
+            return new
+            {
+                success = false,
+                command,
+                message = dispatch.Message,
+                start = DescribeUiPoint(point),
+                end = DescribeUiPoint(endPoint),
+                button = dispatchOptions.ButtonName,
+                holdDurationMs = dispatchOptions.HoldDurationMs,
+                modifiers = dispatchOptions.ModifiersText
+            };
+        }
+
+        var snapshot = dispatch.Snapshot;
+        var options = snapshot == null ? null : DescribeOptionsOnMainThread(snapshot.Options);
+        var beforeIds = new HashSet<string>(before.Windows.Select(window => window.Type + "#" + window.Id));
+        var afterIds = new HashSet<string>(after.Windows.Select(window => window.Type + "#" + window.Id));
+        return new
+        {
+            success = true,
+            command,
+            actionKind = snapshot != null ? "menu_opened" : isDrag ? "drag_dispatched" : "click_dispatched",
+            gestureKind = dispatch.GestureKind,
+            menuId = snapshot?.Id,
+            optionCount = options?.Count,
+            options,
+            start = DescribeUiPoint(point),
+            end = DescribeUiPoint(endPoint),
+            button = dispatchOptions.ButtonName,
+            holdDurationMs = dispatchOptions.HoldDurationMs,
+            modifiers = dispatchOptions.ModifiersText,
+            openedWindowTypes = after.Windows.Where(window => !beforeIds.Contains(window.Type + "#" + window.Id)).Select(window => window.Type).Distinct().ToList(),
+            closedWindowTypes = before.Windows.Where(window => !afterIds.Contains(window.Type + "#" + window.Id)).Select(window => window.Type).Distinct().ToList(),
+            message = dispatch.Message
+        };
+    }
+
     public object GetContextMenuOptions()
     {
         var snapshot = RimBridgeContextMenus.ResolveOpenMenu();
