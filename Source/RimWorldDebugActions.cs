@@ -524,7 +524,7 @@ internal static class RimWorldDebugActions
         }
 
         EnsureNodeGraph();
-        node = Dialog_Debug.GetNode(normalizedPath);
+        node = FindNodeByPath(normalizedPath);
         if (node == null)
         {
             error = $"Could not find debug action '{normalizedPath}'.";
@@ -563,6 +563,47 @@ internal static class RimWorldDebugActions
                     queue.Enqueue(child);
             }
         }
+    }
+
+    /// <summary>
+    /// Dialog_Debug.GetNode without its side effects. Vanilla calls TrySetupChildren on every node
+    /// of the path, the last one included, and outside Rand.PushState - so resolving
+    /// "Actions\Generate quest...\Mission_BanditCamp" by path (a search answered from path entries,
+    /// or get/list/execute) ran that node's child getter, which test-runs the quest once per points option
+    /// (QuestScriptDef.CanRun) on this peer alone. Here every node goes through PrepareNode, which
+    /// wraps the expansion in Rand.PushState/PopState.
+    /// </summary>
+    private static DebugActionNode FindNodeByPath(string path)
+    {
+        var current = Dialog_Debug.rootNode;
+        if (current == null)
+            return null;
+
+        foreach (var label in path.Split('\\'))
+        {
+            if (current != Dialog_Debug.rootNode)
+                PrepareNode(current);
+
+            if (current.children == null)
+                return null;
+
+            DebugActionNode next = null;
+            foreach (var child in current.children)
+            {
+                if (child != null && child.label == label)
+                {
+                    next = child;
+                    break;
+                }
+            }
+
+            if (next == null)
+                return null;
+
+            current = next;
+        }
+
+        return current;
     }
 
     private static void EnsureNodeGraph()
