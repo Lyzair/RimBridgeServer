@@ -167,6 +167,8 @@ internal static class RimBridgeMapClickInjector
 
         public int ReassertsOutsideClip { get; set; }
 
+        public int TypeNotRestored { get; set; }
+
         public List<object> Deliveries { get; set; }
 
         public string WindowType { get; set; } = string.Empty;
@@ -763,8 +765,10 @@ internal static class RimBridgeMapClickInjector
             state.Deliveries.Add(new
             {
                 window = state.WindowType,
-                eventType = after.rawType.ToString(),
+                eventType = state.IntendedType.ToString(),
                 typeAfterWindow = after.type.ToString(),
+                rawTypeAfterWindow = after.rawType.ToString(),
+                typeNotRestored = state.TypeNotRestored,
                 button = after.button,
                 localMousePosition = new { x = state.LocalMousePosition.x, y = state.LocalMousePosition.y },
                 mouseIsOverCalls = state.MouseIsOverCalls,
@@ -797,18 +801,19 @@ internal static class RimBridgeMapClickInjector
             return;
 
         var local = delivery.ScreenPositionInverted - UI.GUIToScreenPoint(Vector2.zero);
-        var inside = true;
-        if (GuiClipVisibleRectGetter != null)
-        {
-            var visible = (Rect)GuiClipVisibleRectGetter.Invoke(null, null);
-            inside = visible.Contains(local);
-        }
 
+        // The type is always restored. Applying Unity's own rule (Ignore outside
+        // GUIClip.visibleRect) misfired live: 4 of 20 reasserts on the NBT row right-click fell
+        // "outside" and left the event Ignore. Widgets' own hit tests use the position, so a
+        // control outside the point still does not react; only clipped-away controls that sit
+        // under the point could, which a real click would not reach.
         current.mousePosition = local;
-        current.type = inside ? delivery.IntendedType : EventType.Ignore;
+        current.type = delivery.IntendedType;
         delivery.Reasserts++;
-        if (!inside)
+        if (GuiClipVisibleRectGetter != null && !((Rect)GuiClipVisibleRectGetter.Invoke(null, null)).Contains(local))
             delivery.ReassertsOutsideClip++;
+        if (current.type != delivery.IntendedType)
+            delivery.TypeNotRestored++;
     }
 
     // Diagnostics while a kept event is inside its window: how many Mouse.IsOver checks saw the
