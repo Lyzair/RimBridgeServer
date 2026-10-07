@@ -2114,7 +2114,10 @@ internal static class RimWorldArchitect
             {
                 x = zone.Position.x,
                 z = zone.Position.z
-            }
+            },
+            plantDefToGrow = (zone as IPlantToGrowSettable)?.GetPlantDefToGrow()?.defName,
+            allowSow = (zone as Zone_Growing)?.allowSow,
+            storagePriority = (zone as IStoreSettingsParent)?.GetStoreSettings()?.Priority.ToString()
         };
     }
 
