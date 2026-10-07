@@ -159,6 +159,14 @@ internal static class RimBridgeMapClickInjector
 
         public Event Injected { get; set; }
 
+        public EventType IntendedType { get; set; }
+
+        public Vector2 ScreenPositionInverted { get; set; }
+
+        public int Reasserts { get; set; }
+
+        public int ReassertsOutsideClip { get; set; }
+
         public List<object> Deliveries { get; set; }
 
         public string WindowType { get; set; } = string.Empty;
@@ -727,6 +735,8 @@ internal static class RimBridgeMapClickInjector
                 Active = true,
                 PreviousEvent = Event.current,
                 Injected = injected,
+                IntendedType = injected.type,
+                ScreenPositionInverted = kept.ScreenPositionInverted,
                 Deliveries = kept.Request.WindowDeliveries,
                 WindowType = window.GetType().Name,
                 LocalMousePosition = injected.mousePosition
@@ -759,9 +769,46 @@ internal static class RimBridgeMapClickInjector
                 localMousePosition = new { x = state.LocalMousePosition.x, y = state.LocalMousePosition.y },
                 mouseIsOverCalls = state.MouseIsOverCalls,
                 mouseIsOverMatches = state.MouseIsOverMatches,
+                clipReasserts = state.Reasserts,
+                clipReassertsOutsideVisibleRect = state.ReassertsOutsideClip,
                 usedBy = state.UsedBy
             });
         }
+    }
+
+    private static readonly System.Reflection.MethodInfo GuiClipVisibleRectGetter =
+        AccessTools.PropertyGetter(AccessTools.TypeByName("UnityEngine.GUIClip"), "visibleRect");
+
+    // Unity's GUIClip keeps its own absolute mouse position, taken from the real input event when
+    // the OnGUI pass starts. Every clip push/pop (BeginGroup, BeginScrollView, EndGroup, GUI.matrix)
+    // recomputes the current event's mousePosition from it and turns a mouse event outside the
+    // visible rect into EventType.Ignore - so a substituted event came out as Ignore at the real
+    // cursor's position as soon as the window code opened a group. There is no API to set that
+    // absolute position, so after each clip change the kept event's position is re-derived from
+    // the gesture point and its type restored, with the same visible-rect rule Unity applies.
+    public static void ReassertWindowEvent()
+    {
+        var delivery = _activeWindowDelivery;
+        if (delivery == null)
+            return;
+
+        var current = Event.current;
+        if (!ReferenceEquals(current, delivery.Injected) || current.type == EventType.Used)
+            return;
+
+        var local = delivery.ScreenPositionInverted - UI.GUIToScreenPoint(Vector2.zero);
+        var inside = true;
+        if (GuiClipVisibleRectGetter != null)
+        {
+            var visible = (Rect)GuiClipVisibleRectGetter.Invoke(null, null);
+            inside = visible.Contains(local);
+        }
+
+        current.mousePosition = local;
+        current.type = inside ? delivery.IntendedType : EventType.Ignore;
+        delivery.Reasserts++;
+        if (!inside)
+            delivery.ReassertsOutsideClip++;
     }
 
     // Diagnostics while a kept event is inside its window: how many Mouse.IsOver checks saw the
@@ -1106,6 +1153,43 @@ internal static class Window_InnerWindowOnGUI_ScreenGestureInjection_Patch
     public static void Finalizer(RimBridgeMapClickInjector.WindowInjectionState __state)
     {
         RimBridgeMapClickInjector.EndWindowInjection(__state);
+    }
+}
+
+[HarmonyPatch]
+internal static class GuiClipChange_ScreenGestureInjection_Patch
+{
+    public static IEnumerable<System.Reflection.MethodBase> TargetMethods()
+    {
+        var guiClip = AccessTools.TypeByName("UnityEngine.GUIClip");
+        var candidates = new System.Reflection.MethodBase[]
+        {
+            // The managed clip wrappers are tiny and may be inlined into callers, so the
+            // GUI- and Widgets-level entry points are patched as well; a repeated reassert is
+            // harmless.
+            AccessTools.Method(guiClip, "Push"),
+            AccessTools.Method(guiClip, "Pop"),
+            AccessTools.Method(guiClip, "SetMatrix"),
+            AccessTools.Method(typeof(GUI), nameof(GUI.BeginGroup), [typeof(Rect), typeof(GUIContent), typeof(GUIStyle), typeof(Vector2)]),
+            AccessTools.Method(typeof(GUI), nameof(GUI.EndGroup)),
+            AccessTools.Method(typeof(GUI), nameof(GUI.BeginClip), [typeof(Rect)]),
+            AccessTools.Method(typeof(GUI), nameof(GUI.BeginClip), [typeof(Rect), typeof(Vector2), typeof(Vector2), typeof(bool)]),
+            AccessTools.Method(typeof(GUI), nameof(GUI.EndClip)),
+            AccessTools.Method(typeof(GUI), nameof(GUI.BeginScrollView), [typeof(Rect), typeof(Vector2), typeof(Rect), typeof(bool), typeof(bool), typeof(GUIStyle), typeof(GUIStyle), typeof(GUIStyle)]),
+            AccessTools.Method(typeof(GUI), nameof(GUI.EndScrollView), [typeof(bool)]),
+            AccessTools.Method(typeof(Widgets), nameof(Widgets.BeginGroup), [typeof(Rect)]),
+            AccessTools.Method(typeof(Widgets), nameof(Widgets.EndGroup)),
+            AccessTools.Method(typeof(Widgets), nameof(Widgets.BeginScrollView), [typeof(Rect), typeof(Vector2).MakeByRefType(), typeof(Rect), typeof(bool)]),
+            AccessTools.Method(typeof(Widgets), nameof(Widgets.EndScrollView))
+        };
+
+        return candidates.Where(method => method != null).Distinct();
+    }
+
+    [HarmonyPriority(Priority.Last)]
+    public static void Postfix()
+    {
+        RimBridgeMapClickInjector.ReassertWindowEvent();
     }
 }
 
