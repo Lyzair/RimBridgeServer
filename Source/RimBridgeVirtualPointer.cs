@@ -989,6 +989,7 @@ internal static class Mouse_IsOver_VirtualPointer_Patch
         var inputBlocked = Mouse.IsInputBlockedNow;
         __result = rect.Contains(position) && !inputBlocked;
         RimBridgeVirtualPointer.RecordMouseIsOver(rect, position, inputBlocked, __result);
+        RimBridgeMapClickInjector.NoteMouseIsOver(__result);
         return false;
     }
 }

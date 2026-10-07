@@ -24,6 +24,9 @@ internal sealed class MapClickDispatchResult
     public List<string> DeliveredWindowTypes { get; set; } = [];
 
     public List<string> UndeliveredWindowTypes { get; set; } = [];
+
+    // One entry per event handed to a window: what the window code did with it.
+    public List<object> WindowDeliveries { get; set; } = [];
 }
 
 internal sealed class MapClickDispatchOptions
@@ -115,6 +118,8 @@ internal static class RimBridgeMapClickInjector
 
         public HashSet<string> UndeliveredWindowTypes { get; } = [];
 
+        public List<object> WindowDeliveries { get; } = [];
+
         public TaskCompletionSource<MapClickDispatchResult> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -151,7 +156,23 @@ internal static class RimBridgeMapClickInjector
         public bool Active { get; set; }
 
         public Event PreviousEvent { get; set; }
+
+        public Event Injected { get; set; }
+
+        public List<object> Deliveries { get; set; }
+
+        public string WindowType { get; set; } = string.Empty;
+
+        public Vector2 LocalMousePosition { get; set; }
+
+        public int MouseIsOverCalls { get; set; }
+
+        public int MouseIsOverMatches { get; set; }
+
+        public string UsedBy { get; set; }
     }
+
+    private static WindowInjectionState _activeWindowDelivery;
 
     // Unity runs GUI.Window callbacks outside the MonoBehaviour OnGUI body - for a Layout pass
     // after it returns - so they never see an event swapped in and restored around
@@ -311,10 +332,12 @@ internal static class RimBridgeMapClickInjector
             {
                 FlushUndeliveredWindowEventLocked();
 
-                // Only the frame's Layout pass is injected into: window callbacks of that pass run
-                // after the OnGUI body, where the kept event can still reach them. A kept event no
+                // Only the frame's Repaint pass is injected into: window callbacks of that pass run
+                // after the OnGUI body, where the kept event can still reach them, and - unlike in
+                // Layout, where Unity does not set up window and group clips - a window's GUI
+                // clips are real, so local mouse positions and rects line up. A kept event no
                 // window took is logged and reported as undeliveredWindowTypes.
-                if (IsPassingThroughLocked(request) || Event.current?.rawType != EventType.Layout)
+                if (IsPassingThroughLocked(request) || Event.current?.rawType != EventType.Repaint)
                 {
                     EnsurePointerState(request);
                     return;
@@ -496,6 +519,7 @@ internal static class RimBridgeMapClickInjector
 
                 completedResult.DeliveredWindowTypes = pendingRequest.DeliveredWindowTypes.OrderBy(type => type).ToList();
                 completedResult.UndeliveredWindowTypes = pendingRequest.UndeliveredWindowTypes.OrderBy(type => type).ToList();
+                completedResult.WindowDeliveries = pendingRequest.WindowDeliveries.ToList();
                 _windowPassEvent = null;
                 ReleasePointerOverride(pendingRequest);
                 _pendingRequest = null;
@@ -683,7 +707,7 @@ internal static class RimBridgeMapClickInjector
                 || kept.Consumed
                 || kept.Frame != Time.frameCount
                 || !ReferenceEquals(kept.Target, window)
-                || Event.current?.rawType != EventType.Layout)
+                || Event.current?.rawType != EventType.Repaint)
             {
                 return;
             }
@@ -701,8 +725,13 @@ internal static class RimBridgeMapClickInjector
             state = new WindowInjectionState
             {
                 Active = true,
-                PreviousEvent = Event.current
+                PreviousEvent = Event.current,
+                Injected = injected,
+                Deliveries = kept.Request.WindowDeliveries,
+                WindowType = window.GetType().Name,
+                LocalMousePosition = injected.mousePosition
             };
+            _activeWindowDelivery = state;
             Event.current = injected;
         }
     }
@@ -713,7 +742,53 @@ internal static class RimBridgeMapClickInjector
             return;
 
         state.Active = false;
+        var after = state.Injected;
         Event.current = state.PreviousEvent;
+
+        lock (Sync)
+        {
+            if (ReferenceEquals(_activeWindowDelivery, state))
+                _activeWindowDelivery = null;
+
+            state.Deliveries.Add(new
+            {
+                window = state.WindowType,
+                eventType = after.rawType.ToString(),
+                typeAfterWindow = after.type.ToString(),
+                button = after.button,
+                localMousePosition = new { x = state.LocalMousePosition.x, y = state.LocalMousePosition.y },
+                mouseIsOverCalls = state.MouseIsOverCalls,
+                mouseIsOverMatches = state.MouseIsOverMatches,
+                usedBy = state.UsedBy
+            });
+        }
+    }
+
+    // Diagnostics while a kept event is inside its window: how many Mouse.IsOver checks saw the
+    // pointer, and which code consumed the event.
+    public static void NoteMouseIsOver(bool matched)
+    {
+        var delivery = _activeWindowDelivery;
+        if (delivery == null)
+            return;
+
+        delivery.MouseIsOverCalls++;
+        if (matched)
+            delivery.MouseIsOverMatches++;
+    }
+
+    public static void NoteEventUsed(Event usedEvent)
+    {
+        var delivery = _activeWindowDelivery;
+        if (delivery == null || delivery.UsedBy != null || !ReferenceEquals(usedEvent, delivery.Injected))
+            return;
+
+        var frames = new System.Diagnostics.StackTrace(2, false).GetFrames() ?? [];
+        delivery.UsedBy = string.Join(" <- ", frames
+            .Take(5)
+            .Select(frame => frame.GetMethod())
+            .Where(method => method != null)
+            .Select(method => (method.DeclaringType?.Name ?? "?") + "." + method.Name));
     }
 
     private static bool IsPassingThroughLocked(MapClickRequest request)
@@ -1031,6 +1106,15 @@ internal static class Window_InnerWindowOnGUI_ScreenGestureInjection_Patch
     public static void Finalizer(RimBridgeMapClickInjector.WindowInjectionState __state)
     {
         RimBridgeMapClickInjector.EndWindowInjection(__state);
+    }
+}
+
+[HarmonyPatch(typeof(Event), nameof(Event.Use))]
+internal static class Event_Use_ScreenGestureDiagnostics_Patch
+{
+    public static void Prefix(Event __instance)
+    {
+        RimBridgeMapClickInjector.NoteEventUsed(__instance);
     }
 }
 

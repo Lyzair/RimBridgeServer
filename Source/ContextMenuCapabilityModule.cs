@@ -435,6 +435,7 @@ internal sealed class ContextMenuCapabilityModule
             closedWindowTypes = before.Windows.Where(window => !afterIds.Contains(window.Type + "#" + window.Id)).Select(window => window.Type).Distinct().ToList(),
             deliveredToWindowTypes = dispatch.DeliveredWindowTypes,
             undeliveredWindowTypes = dispatch.UndeliveredWindowTypes.Count == 0 ? null : dispatch.UndeliveredWindowTypes,
+            windowDeliveries = dispatch.WindowDeliveries.Count == 0 ? null : dispatch.WindowDeliveries,
             message = dispatch.Message
         };
     }
