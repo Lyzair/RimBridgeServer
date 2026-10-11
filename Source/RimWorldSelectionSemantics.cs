@@ -124,21 +124,54 @@ internal static class RimWorldSelectionSemantics
         var target = groupedGizmos.FirstOrDefault(group => string.Equals(group.Id, gizmoId, StringComparison.Ordinal));
         if (target == null)
         {
+            // Resolution is exact-match only: fingerprint, ordinal and signature hash must all match
+            // the current set. A stale id never resolves by ordinal position - a rebuild shifts
+            // ordinals and re-mints hashes, so the gizmo now sitting at the requested ordinal can be
+            // a different command. Report what changed instead of executing anything.
             var staleSelection = SelectionGizmoIds.TryReadSelectionFingerprint(gizmoId, out var requestedSelectionFingerprint)
                 && string.Equals(requestedSelectionFingerprint, selectionFingerprintBefore, StringComparison.Ordinal) == false;
+
+            object staleGizmo = null;
+            if (staleSelection == false && SelectionGizmoIds.TryReadGizmoId(gizmoId, out _, out var requestedOrdinal, out var requestedSignatureHash))
+            {
+                staleGizmo = new
+                {
+                    requestedOrdinal,
+                    requestedSignatureHash,
+                    currentAtRequestedOrdinal = groupedGizmos
+                        .Where(group => group.Ordinal == requestedOrdinal && group.Representative?.Visible == true)
+                        .Select(DescribeGroupedGizmo)
+                        .FirstOrDefault()
+                };
+            }
 
             return new
             {
                 success = false,
                 message = staleSelection
                     ? "The requested gizmo id no longer matches the current selection."
-                    : $"Could not find selected gizmo '{gizmoId}'.",
+                    : $"Could not find selected gizmo '{gizmoId}'. The selection is unchanged but its gizmo set changed since the id was minted (drafting, toggle state and gizmo rebuilds re-mint every id); re-list with rimworld/list_selected_gizmo_ids and use a fresh id.",
                 requestedGizmoId = gizmoId,
                 selectionFingerprint = selectionFingerprintBefore,
+                staleGizmo,
                 availableGizmoIds = groupedGizmos
                     .Where(group => group.Representative?.Visible == true)
                     .Select(group => group.Id)
                     .ToList()
+            };
+        }
+
+        // Contract guard: an id may only ever execute the group it was minted for. The exact match
+        // above guarantees this today; the check makes the invariant explicit so a future resolution
+        // change cannot silently execute a different command than the one requested.
+        if (string.Equals(target.Id, gizmoId, StringComparison.Ordinal) == false)
+        {
+            return new
+            {
+                success = false,
+                message = $"Refusing to execute gizmo '{target.Id}' for requested id '{gizmoId}': the resolved gizmo does not match the requested id exactly.",
+                requestedGizmoId = gizmoId,
+                selectionFingerprint = selectionFingerprintBefore
             };
         }
 

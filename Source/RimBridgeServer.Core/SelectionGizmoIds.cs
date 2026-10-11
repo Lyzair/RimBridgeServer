@@ -28,7 +28,18 @@ public static class SelectionGizmoIds
 
     public static bool TryReadSelectionFingerprint(string gizmoId, out string selectionFingerprint)
     {
+        return TryReadGizmoId(gizmoId, out selectionFingerprint, out _, out _);
+    }
+
+    // A gizmo id is only valid for the exact gizmo set it was minted from: selection fingerprint,
+    // ordinal and signature hash must all match the current set. Anything less is a stale id and
+    // must never be resolved by ordinal position - a rebuild shifts ordinals and re-mints hashes,
+    // so "whatever sits at that ordinal now" can be a different command.
+    public static bool TryReadGizmoId(string gizmoId, out string selectionFingerprint, out int ordinal, out string signatureHash)
+    {
         selectionFingerprint = string.Empty;
+        ordinal = 0;
+        signatureHash = string.Empty;
         if (string.IsNullOrWhiteSpace(gizmoId))
             return false;
 
@@ -36,8 +47,13 @@ public static class SelectionGizmoIds
         if (segments.Length != 4 || string.Equals(segments[0], Prefix, StringComparison.Ordinal) == false)
             return false;
 
+        if (int.TryParse(segments[2], out var parsedOrdinal) == false || parsedOrdinal <= 0)
+            return false;
+
         selectionFingerprint = segments[1];
-        return selectionFingerprint.Length > 0;
+        ordinal = parsedOrdinal;
+        signatureHash = segments[3];
+        return selectionFingerprint.Length > 0 && signatureHash.Length > 0;
     }
 
     private static string ComputeStableHash(IEnumerable<string> parts)
