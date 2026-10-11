@@ -8,9 +8,21 @@ namespace RimBridgeServer.Core;
 /// </summary>
 internal sealed class RimBridgeAttentionPolicy
 {
+    /// <summary>
+    /// Optional host filter consulted before the severity bar. Lets game-side code drop
+    /// entries whose severity depends on game state this game-free assembly cannot see
+    /// (e.g. a vanilla error that is expected noise during world/game generation but a
+    /// real problem once a game is playing). Return true to ignore the entry.
+    /// </summary>
+    public static Func<BridgeLogEntry, bool> HostLogEntryFilter { get; set; }
+
     public bool ShouldTrackLogEntry(BridgeLogEntry entry)
     {
         if (entry == null)
+            return false;
+
+        var hostFilter = HostLogEntryFilter;
+        if (hostFilter != null && hostFilter(entry))
             return false;
 
         var level = NormalizeSeverity(entry.Level);

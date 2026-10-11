@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Diagnostics;
 using System.Reflection;
 using Lib.GAB.Server;
+using RimBridgeServer.Core;
 using UnityEngine;
 using Verse;
 
@@ -93,6 +94,7 @@ internal static class RimBridgeStartup
             {
                 using (RimBridgeStartupTiming.Phase("capabilities.initialize"))
                     RimBridgeCapabilities.Initialize();
+                InstallGenerationNoiseFilter();
                 using (RimBridgeStartupTiming.Phase("logs.initialize"))
                     RimBridgeLogs.Initialize(RimBridgeCapabilities.LogJournal);
                 // Automation wants a game that keeps running unfocused and shows its tick rate. Only a GABS launch
@@ -177,6 +179,21 @@ internal static class RimBridgeStartup
             Log.Error($"[RimBridge] STARTUP_INIT_FAILURE: {ex}");
             Log.Error($"[RimBridge] Failed to initialize server: {ex}");
         }
+    }
+
+    /// <summary>
+    /// Vanilla's Faction.OfPlayer getter logs "Could not find player faction." on every read
+    /// while no player faction exists. During world/game generation that window is normal (the
+    /// player faction is only created by ScenPart_PlayerFaction.GenerateIntoWorld), and worldgen
+    /// pawn redressing reads the getter repeatedly, producing a burst of errors that is noise,
+    /// not a game fault. Mid-game the same message IS a real problem, so only drop it while no
+    /// game is playing.
+    /// </summary>
+    private static void InstallGenerationNoiseFilter()
+    {
+        RimBridgeAttentionPolicy.HostLogEntryFilter = entry =>
+            Current.ProgramState != ProgramState.Playing
+            && entry.Message?.IndexOf("Could not find player faction.", StringComparison.Ordinal) >= 0;
     }
 
     private static class TaskShim
