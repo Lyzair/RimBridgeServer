@@ -436,6 +436,7 @@ internal sealed class ContextMenuCapabilityModule
             deliveredToWindowTypes = dispatch.DeliveredWindowTypes,
             undeliveredWindowTypes = dispatch.UndeliveredWindowTypes.Count == 0 ? null : dispatch.UndeliveredWindowTypes,
             windowDeliveries = dispatch.WindowDeliveries.Count == 0 ? null : dispatch.WindowDeliveries,
+            masterEvents = dispatch.MasterEvents.Count == 0 ? null : dispatch.MasterEvents,
             message = dispatch.Message
         };
     }

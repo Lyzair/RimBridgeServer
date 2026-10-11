@@ -6,9 +6,9 @@ This is the full annotation-driven tool reference. The main README stays beginne
 
 ## Summary
 
-- `136` tools total
+- `138` tools total
 - `18` `rimbridge/*` tools
-- `118` `rimworld/*` tools
+- `120` `rimworld/*` tools
 
 ## `rimbridge/*`
 
@@ -741,6 +741,40 @@ Parameters:
 - `modifiers` (`string`, `optional`, default `null`): Optional comma-, space-, or plus-separated event modifiers such as shift, ctrl, alt, or command
 - `timeoutMs` (`int`, `optional`, default `2000`): Maximum time to wait for the key press to be processed
 - `surfaceId` (`string`, `optional`, default `null`): Optional window or main-tab surface: a surfaceTargetId or a ui-surface target id from rimworld/get_ui_layout. The key then goes to that window's contents
+
+### `rimworld/right_click_ui_target`
+
+Right-click a ui-element target from rimworld/get_ui_layout, or an explicit screen point, as a real screen-level mouse down/up during a running game, so UI code that reads Event.current.button == 1 or Mouse.IsOver (row context menus, 'Paste bill here') sees it. Unlike rimworld/click_ui_target the event is not bound to one control: the first control drawn under the point takes it, as with a human click; start.expectedHit names that control for a ui-element target. A FloatMenu it opens is returned as menuId/options for rimworld/execute_context_menu_option.
+
+Parameters:
+- `targetId` (`string`, `optional`, default `null`): ui-element target id from rimworld/get_ui_layout (or a screen target id from rimworld/get_screen_targets); mutually exclusive with screenX/screenY
+- `screenX` (`float?`, `optional`, default `null`): Explicit screen x in RimWorld UI logical pixels from the left edge (the space of get_ui_layout screenRect)
+- `screenY` (`float?`, `optional`, default `null`): Explicit screen y in RimWorld UI logical pixels from the top edge
+- `anchor` (`string`, `optional`, default `"center"`): Point inside the target rect: center, top, bottom, left, right, topLeft, topRight, bottomLeft, or bottomRight
+- `offsetX` (`float`, `optional`, default `0f`): Logical-pixel horizontal offset added to the resolved point
+- `offsetY` (`float`, `optional`, default `0f`): Logical-pixel vertical offset added to the resolved point
+- `button` (`string`, `optional`, default `"right"`): Mouse button: 'right' (default), 'left', or 'middle'
+- `holdDurationMs` (`int`, `optional`, default `0`): How long to hold the button before releasing it
+- `modifiers` (`string`, `optional`, default `null`): Optional comma-, space-, or plus-separated event modifiers such as 'shift', 'ctrl', 'alt', or 'command'
+- `timeoutMs` (`int`, `optional`, default `2000`): Maximum time to wait for the gesture to be processed
+
+### `rimworld/drag_ui_target`
+
+Drag from a ui-element target (rimworld/get_ui_layout) or screen point to another during a running game, as real screen-level mouse down, drag and up events with real Layout/Repaint frames between them and the virtual pointer held at each end, so IMGUI drag handlers (bill-queue reordering, ReorderableWidget, mod drag-and-drop) see the gesture. The first control drawn under the start point receives the mouse-down, as with a human drag.
+
+Parameters:
+- `fromTargetId` (`string`, `optional`, default `null`): Start ui-element target id; mutually exclusive with fromScreenX/fromScreenY
+- `fromScreenX` (`float?`, `optional`, default `null`): Start screen x in RimWorld UI logical pixels from the left edge
+- `fromScreenY` (`float?`, `optional`, default `null`): Start screen y in RimWorld UI logical pixels from the top edge
+- `fromAnchor` (`string`, `optional`, default `"center"`): Point inside the start target rect: center, top, bottom, left, right, topLeft, topRight, bottomLeft, or bottomRight
+- `toTargetId` (`string`, `optional`, default `null`): End ui-element target id; mutually exclusive with toScreenX/toScreenY
+- `toScreenX` (`float?`, `optional`, default `null`): End screen x in RimWorld UI logical pixels from the left edge
+- `toScreenY` (`float?`, `optional`, default `null`): End screen y in RimWorld UI logical pixels from the top edge
+- `toAnchor` (`string`, `optional`, default `"center"`): Point inside the end target rect, same values as fromAnchor
+- `button` (`string`, `optional`, default `"left"`): Mouse button: 'left' (default), 'right', or 'middle'
+- `holdDurationMs` (`int`, `optional`, default `0`): How long to hold at the end point before releasing
+- `modifiers` (`string`, `optional`, default `null`): Optional comma-, space-, or plus-separated event modifiers such as 'shift', 'ctrl', 'alt', or 'command'
+- `timeoutMs` (`int`, `optional`, default `2000`): Maximum time to wait for the gesture to be processed
 
 ### `rimworld/scroll_ui_target`
 

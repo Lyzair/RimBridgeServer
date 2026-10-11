@@ -27,6 +27,9 @@ internal sealed class MapClickDispatchResult
 
     // One entry per event handed to a window: what the window code did with it.
     public List<object> WindowDeliveries { get; set; } = [];
+
+    // One entry per phase injected as the frame's own input event (see BeginGuiMasterEventInjection).
+    public List<object> MasterEvents { get; set; } = [];
 }
 
 internal sealed class MapClickDispatchOptions
@@ -120,6 +123,12 @@ internal static class RimBridgeMapClickInjector
 
         public List<object> WindowDeliveries { get; } = [];
 
+        public List<object> MasterEvents { get; } = [];
+
+        // Set when this pass's input event itself carries the gesture (Unity's master event was
+        // rewritten before the pass began), so every window sees it the way it sees a real click.
+        public bool MasterEventThisPass { get; set; }
+
         public TaskCompletionSource<MapClickDispatchResult> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -180,6 +189,10 @@ internal static class RimBridgeMapClickInjector
         public int MouseIsOverMatches { get; set; }
 
         public string UsedBy { get; set; }
+
+        public bool? ClipEnabledAtHandoff { get; set; }
+
+        public Vector2? AbsoluteMouseAtHandoff { get; set; }
     }
 
     private static WindowInjectionState _activeWindowDelivery;
@@ -204,6 +217,65 @@ internal static class RimBridgeMapClickInjector
     }
 
     private static WindowPassEvent _windowPassEvent;
+
+    // A screen gesture written into Unity's master event before an OnGUI pass begins. Fields
+    // saved so the event can be put back when the rewrite came too late for GUIClip.
+    private sealed class MasterPassEvent
+    {
+        public MapClickRequest Request { get; set; }
+
+        public Event Master { get; set; }
+
+        public int Frame { get; set; }
+
+        public Vector2 Physical { get; set; }
+
+        public EventType SavedType { get; set; }
+
+        public int SavedButton { get; set; }
+
+        public Vector2 SavedPosition { get; set; }
+
+        public Vector2 SavedDelta { get; set; }
+
+        public EventModifiers SavedModifiers { get; set; }
+
+        public int SavedClickCount { get; set; }
+    }
+
+    private static MasterPassEvent _masterPass;
+
+    private static readonly Type GuiClipType = AccessTools.TypeByName("UnityEngine.GUIClip");
+
+    private static readonly System.Reflection.MethodInfo GuiClipAbsoluteMouseMethod =
+        AccessTools.Method(GuiClipType, "GetAbsoluteMousePosition");
+
+    private static readonly System.Reflection.MethodInfo GuiClipEnabledGetter =
+        AccessTools.PropertyGetter(GuiClipType, "enabled");
+
+    private static Vector2? GuiClipAbsoluteMouse()
+    {
+        try
+        {
+            return GuiClipAbsoluteMouseMethod == null ? null : (Vector2)GuiClipAbsoluteMouseMethod.Invoke(null, null);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool? GuiClipEnabled()
+    {
+        try
+        {
+            return GuiClipEnabledGetter == null ? null : (bool)GuiClipEnabledGetter.Invoke(null, null);
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     internal sealed class RootInjectionState
     {
@@ -310,6 +382,109 @@ internal static class RimBridgeMapClickInjector
         return request.Completion.Task.GetAwaiter().GetResult();
     }
 
+    // Live 2026-10-11: an event handed to a window read EventType.Ignore before any window code
+    // ran. Unity filters the type of a mouse event while GUIClip.enabled is false, and that flag
+    // comes from GUIClip's absolute mouse position - taken from the frame's real input event when
+    // the OnGUI pass begins, so with the real cursor outside the window every substituted mouse
+    // event reads Ignore inside it, whatever its own type and position. No API sets that
+    // position. So the gesture is written into Unity's master event itself, before the pass
+    // begins (GUIUtility.BeginGUI, called natively for each OnGUI behaviour), for the Root
+    // behaviour only. Root.OnGUI then checks that GUIClip took the position; if it did, the
+    // whole pass - body and window callbacks - runs on what is to Unity a real click. If not,
+    // the event is put back and the window hand-off below is used, reported in masterEvents.
+    public static void BeginGuiMasterEventInjection(int instanceID)
+    {
+        lock (Sync)
+        {
+            _masterPass = null;
+
+            var request = _pendingRequest;
+            if (request == null || !request.Settled || !request.ScreenSpace)
+                return;
+
+            var root = Current.Root;
+            if (root == null || root.GetInstanceID() != instanceID)
+                return;
+
+            var master = Event.current;
+            if (master == null || master.rawType != EventType.Repaint || IsPassingThroughLocked(request))
+                return;
+
+            var logical = request.IsDrag && (request.Phase == MapClickPhase.MouseDrag || request.Phase == MapClickPhase.MouseUp || request.DragInjectedFrame >= 0)
+                ? request.EndScreenPositionInverted
+                : request.ScreenPositionInverted;
+            var physical = logical * Prefs.UIScale;
+
+            _masterPass = new MasterPassEvent
+            {
+                Request = request,
+                Master = master,
+                Frame = Time.frameCount,
+                Physical = physical,
+                SavedType = master.type,
+                SavedButton = master.button,
+                SavedPosition = master.mousePosition,
+                SavedDelta = master.delta,
+                SavedModifiers = master.modifiers,
+                SavedClickCount = master.clickCount
+            };
+
+            master.type = PhaseEventType(request.Phase);
+            master.button = request.Options.Button;
+            master.clickCount = 1;
+            master.modifiers = request.Options.Modifiers;
+            master.mousePosition = physical;
+            master.delta = request.Phase == MapClickPhase.MouseDrag
+                ? (request.EndScreenPositionInverted - request.ScreenPositionInverted) * Prefs.UIScale
+                : Vector2.zero;
+        }
+    }
+
+    // Returns true when this pass runs on the rewritten master event.
+    private static bool TryUseMasterPassLocked(MapClickRequest request)
+    {
+        var pass = _masterPass;
+        _masterPass = null;
+        if (pass == null || pass.Frame != Time.frameCount || !ReferenceEquals(pass.Request, request))
+            return false;
+
+        var absolute = GuiClipAbsoluteMouse();
+        var took = ReferenceEquals(Event.current, pass.Master)
+            && absolute.HasValue
+            && (absolute.Value - pass.Physical).sqrMagnitude <= 2.25f;
+        request.MasterEvents.Add(new
+        {
+            phase = request.Phase.ToString(),
+            intendedAbsolute = new { x = pass.Physical.x, y = pass.Physical.y },
+            guiClipAbsoluteMouse = absolute.HasValue ? new { x = absolute.Value.x, y = absolute.Value.y } : null,
+            took,
+            windowUnderPoint = Find.WindowStack?.GetWindowAt(pass.Physical / Prefs.UIScale)?.GetType().Name
+        });
+
+        if (took)
+            return true;
+
+        var master = pass.Master;
+        master.type = pass.SavedType;
+        master.button = pass.SavedButton;
+        master.mousePosition = pass.SavedPosition;
+        master.delta = pass.SavedDelta;
+        master.modifiers = pass.SavedModifiers;
+        master.clickCount = pass.SavedClickCount;
+        return false;
+    }
+
+    private static EventType PhaseEventType(MapClickPhase phase)
+    {
+        return phase switch
+        {
+            MapClickPhase.MouseDown => EventType.MouseDown,
+            MapClickPhase.MouseDrag => EventType.MouseDrag,
+            MapClickPhase.MouseUp => EventType.MouseUp,
+            _ => EventType.Layout
+        };
+    }
+
     public static void BeginRootOnGuiInjection(ref RootInjectionState state)
     {
         state = null;
@@ -335,12 +510,30 @@ internal static class RimBridgeMapClickInjector
             }
 
             if (_pendingRequest == null)
+            {
+                _masterPass = null;
                 return;
+            }
 
             var request = _pendingRequest;
             if (request.Settled)
             {
                 FlushUndeliveredWindowEventLocked();
+
+                if (request.ScreenSpace && TryUseMasterPassLocked(request))
+                {
+                    MarkSettledInjection(request);
+                    request.InjectingThisPass = true;
+                    request.MasterEventThisPass = true;
+                    request.WindowTargetThisPass = null;
+                    EnsurePointerState(request);
+                    state = new RootInjectionState
+                    {
+                        Active = true,
+                        PreviousEvent = Event.current
+                    };
+                    return;
+                }
 
                 // Only the frame's Repaint pass is injected into: window callbacks of that pass run
                 // after the OnGUI body, where the kept event can still reach them, and - unlike in
@@ -395,6 +588,7 @@ internal static class RimBridgeMapClickInjector
             if (_pendingRequest != null)
             {
                 _pendingRequest.InjectingThisPass = false;
+                _pendingRequest.MasterEventThisPass = false;
                 _pendingRequest.WindowTargetThisPass = null;
             }
         }
@@ -447,6 +641,19 @@ internal static class RimBridgeMapClickInjector
                 }
 
                 MarkSettledInjection(request);
+
+                if (request.MasterEventThisPass)
+                {
+                    // Event.current already is the gesture; nothing to substitute or keep.
+                    EnsurePointerState(request);
+                    state = new InjectionState
+                    {
+                        Active = true,
+                        PreviousEvent = Event.current,
+                        ObservedRawType = Event.current?.rawType ?? EventType.Ignore
+                    };
+                    return;
+                }
             }
 
             EnsurePointerState(request);
@@ -530,6 +737,7 @@ internal static class RimBridgeMapClickInjector
                 completedResult.DeliveredWindowTypes = pendingRequest.DeliveredWindowTypes.OrderBy(type => type).ToList();
                 completedResult.UndeliveredWindowTypes = pendingRequest.UndeliveredWindowTypes.OrderBy(type => type).ToList();
                 completedResult.WindowDeliveries = pendingRequest.WindowDeliveries.ToList();
+                completedResult.MasterEvents = pendingRequest.MasterEvents.ToList();
                 _windowPassEvent = null;
                 ReleasePointerOverride(pendingRequest);
                 _pendingRequest = null;
@@ -729,6 +937,8 @@ internal static class RimBridgeMapClickInjector
             {
                 mousePosition = kept.ScreenPositionInverted - clipOrigin
             };
+            var clipEnabled = GuiClipEnabled();
+            var absoluteMouse = GuiClipAbsoluteMouse();
 
             kept.Consumed = true;
             kept.Request.DeliveredWindowTypes.Add(window.GetType().Name);
@@ -741,7 +951,9 @@ internal static class RimBridgeMapClickInjector
                 ScreenPositionInverted = kept.ScreenPositionInverted,
                 Deliveries = kept.Request.WindowDeliveries,
                 WindowType = window.GetType().Name,
-                LocalMousePosition = injected.mousePosition
+                LocalMousePosition = injected.mousePosition,
+                ClipEnabledAtHandoff = clipEnabled,
+                AbsoluteMouseAtHandoff = absoluteMouse
             };
             _activeWindowDelivery = state;
             Event.current = injected;
@@ -775,7 +987,11 @@ internal static class RimBridgeMapClickInjector
                 mouseIsOverMatches = state.MouseIsOverMatches,
                 clipReasserts = state.Reasserts,
                 clipReassertsOutsideVisibleRect = state.ReassertsOutsideClip,
-                usedBy = state.UsedBy
+                usedBy = state.UsedBy,
+                guiClipEnabledAtHandoff = state.ClipEnabledAtHandoff,
+                guiClipAbsoluteMouseAtHandoff = state.AbsoluteMouseAtHandoff.HasValue
+                    ? new { x = state.AbsoluteMouseAtHandoff.Value.x, y = state.AbsoluteMouseAtHandoff.Value.y }
+                    : null
             });
         }
     }
@@ -1143,6 +1359,16 @@ internal static class Root_OnGUI_MapClickInjection_Patch
     public static void Postfix(RimBridgeMapClickInjector.RootInjectionState __state)
     {
         RimBridgeMapClickInjector.EndRootOnGuiInjection(__state);
+    }
+}
+
+[HarmonyPatch(typeof(GUIUtility), "BeginGUI")]
+internal static class GUIUtility_BeginGUI_ScreenGestureInjection_Patch
+{
+    [HarmonyPriority(Priority.First)]
+    public static void Prefix(int instanceID)
+    {
+        RimBridgeMapClickInjector.BeginGuiMasterEventInjection(instanceID);
     }
 }
 
