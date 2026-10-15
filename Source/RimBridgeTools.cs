@@ -1318,7 +1318,7 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Context Menus And Map Interaction", "Dispatch a live map click at a current-map cell without requiring OS focus, using left, right, or middle mouse button and reporting before/after selection")]
-    [Tool("rimworld/click_cell", Description = "Dispatch a live map click at a current-map cell without requiring OS focus, using left, right, or middle mouse button and reporting before/after selection. The tool refuses while the world view is open, because the game would send the input to the world map")]
+    [Tool("rimworld/click_cell", Description = "Dispatch a live map click at a current-map cell without requiring OS focus, using left, right, or middle mouse button and reporting before/after selection. A left click while a placement designator (Designator_Place: Build, Install/Reinstall) is armed is applied directly with the calls a real click makes - CanDesignateCell, then DesignateSingleCell and Finalize - and reports actionKind designator_placed or designator_rejected with RimWorld's reason. The tool refuses while the world view is open, because the game would send the input to the world map")]
     public object ClickCell(
         [ToolParameter(Description = "Target cell x coordinate")] int x = 0,
         [ToolParameter(Description = "Target cell z coordinate")] int z = 0,

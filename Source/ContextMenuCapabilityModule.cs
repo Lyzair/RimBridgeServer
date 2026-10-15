@@ -162,6 +162,31 @@ internal sealed class ContextMenuCapabilityModule
             return failure;
 
         var selectionBefore = DescribeSelectionSnapshotOnMainThread();
+        if (dispatchOptions.Button == 0)
+        {
+            var placement = TryApplyArmedPlaceDesignatorOnMainThread(prepared.Target.Cell);
+            if (placement != null)
+            {
+                return new
+                {
+                    success = placement.Accepted,
+                    command = "click_cell",
+                    actionKind = placement.Accepted ? "designator_placed" : "designator_rejected",
+                    clickCell = new { x = prepared.Target.Cell.x, z = prepared.Target.Cell.z },
+                    button = dispatchOptions.ButtonName,
+                    modifiers = dispatchOptions.ModifiersText,
+                    designator = placement.Designator,
+                    designatorLabel = placement.DesignatorLabel,
+                    placingDef = placement.PlacingDef,
+                    rotation = placement.Rotation,
+                    stillArmed = placement.StillArmed,
+                    selectionBefore,
+                    selectionAfter = DescribeSelectionSnapshotOnMainThread(),
+                    message = placement.Message
+                };
+            }
+        }
+
         var dispatch = RimBridgeMapClickInjector.DispatchClick(prepared.Target.Cell, prepared.Target.Label, dispatchOptions, DefaultTimeoutMs);
         var selectionAfter = DescribeSelectionSnapshotOnMainThread();
         if (!dispatch.Success)
@@ -298,6 +323,93 @@ internal sealed class ContextMenuCapabilityModule
         return RimBridgeMainThread.Invoke(
             () => DescribeOptions(options ?? Enumerable.Empty<FloatMenuOption>()),
             timeoutMs: 5000);
+    }
+
+    private sealed class ArmedPlacementResult
+    {
+        public bool Accepted { get; set; }
+
+        public string Designator { get; set; }
+
+        public string DesignatorLabel { get; set; }
+
+        public string PlacingDef { get; set; }
+
+        public string Rotation { get; set; }
+
+        public bool StillArmed { get; set; }
+
+        public string Message { get; set; }
+    }
+
+    // A left click with an armed Designator_Place (Build, Install/Reinstall) is applied here with
+    // the exact calls DesignatorManager.ProcessInputEvents makes for a real click - CanDesignateCell,
+    // then DesignateSingleCell + Finalize(true), or Finalize(false) on rejection - instead of an
+    // injected input event. The injected click did not place a Reinstall blueprint (ISSUES #136 in
+    // the Lyzair workspace: the designator stayed armed, nothing was placed, no message), and a
+    // placement has nothing a real click adds: Multiplayer syncs it through DesignateSingleCell
+    // either way. Returns null when no Designator_Place is armed, so other clicks dispatch as before.
+    private static ArmedPlacementResult TryApplyArmedPlaceDesignatorOnMainThread(IntVec3 cell)
+    {
+        return RimBridgeMainThread.Invoke(() =>
+        {
+            var manager = Find.DesignatorManager;
+            if (manager?.SelectedDesignator is not Designator_Place place)
+                return null;
+
+            var result = new ArmedPlacementResult
+            {
+                Designator = place.GetType().Name,
+                DesignatorLabel = SafeLabel(place)
+            };
+
+            if (!place.CanRemainSelected())
+            {
+                manager.Deselect();
+                result.Accepted = false;
+                result.Message = place is Designator_Install
+                    ? "The armed Install/Reinstall designator is no longer valid: it installs Find.Selector.SingleSelectedThing, and the thing to (re)install is not the single selection any more. The designator was disarmed; select the thing, press its Reinstall/Install gizmo again, then click - or use architect/install."
+                    : "The armed designator can no longer remain selected and was disarmed.";
+                return result;
+            }
+
+            result.PlacingDef = SafePlacingDef(place);
+            result.Rotation = PlacingRotField?.GetValue(place) is Rot4 rot ? rot.ToStringHuman() : null;
+
+            var report = place.CanDesignateCell(cell);
+            if (report.Accepted)
+            {
+                place.DesignateSingleCell(cell);
+                place.Finalize(true);
+                result.Accepted = true;
+                result.Message = "Applied the armed " + result.Designator + " at the cell the way a left click does (CanDesignateCell, DesignateSingleCell, Finalize). In multiplayer the placement is a synced command and appears once it executes.";
+            }
+            else
+            {
+                Messages.Message(report.Reason, MessageTypeDefOf.SilentInput, historical: false);
+                place.Finalize(false);
+                result.Accepted = false;
+                result.Message = "RimWorld rejected the placement: " + (report.Reason ?? "no reason given") + ".";
+            }
+
+            result.StillArmed = manager.SelectedDesignator == place;
+            return result;
+        }, timeoutMs: 5000);
+    }
+
+    private static readonly System.Reflection.FieldInfo PlacingRotField =
+        HarmonyLib.AccessTools.Field(typeof(Designator_Place), "placingRot");
+
+    private static string SafeLabel(Designator designator)
+    {
+        try { return designator.Label; }
+        catch (System.Exception) { return null; }
+    }
+
+    private static string SafePlacingDef(Designator_Place place)
+    {
+        try { return place.PlacingDef?.defName; }
+        catch (System.Exception) { return null; }
     }
 
     private static object DescribeSelectionSnapshotOnMainThread()
