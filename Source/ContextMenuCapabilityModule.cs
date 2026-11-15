@@ -270,13 +270,39 @@ internal sealed class ContextMenuCapabilityModule
 
     public object CloseContextMenu()
     {
-        if (Find.WindowStack.FloatMenu != null)
-            Find.WindowStack.TryRemove(Find.WindowStack.FloatMenu, doCloseSound: false);
-        if (RimBridgeContextMenus.Current?.Grid != null)
-            Find.WindowStack.TryRemove(RimBridgeContextMenus.Current.Grid, doCloseSound: false);
-
+        var menu = Find.WindowStack.FloatMenu;
+        var grid = RimBridgeContextMenus.Current?.Grid;
+        var hadSnapshot = RimBridgeContextMenus.Current != null;
+        var closed = false;
+        if (menu != null)
+            closed = Find.WindowStack.TryRemove(menu, doCloseSound: false);
+        if (grid != null)
+            closed = Find.WindowStack.TryRemove(grid, doCloseSound: false) || closed;
         RimBridgeContextMenus.Clear();
-        return new { success = true };
+
+        if (menu == null && grid == null)
+        {
+            return new
+            {
+                success = false,
+                wasOpen = false,
+                closed = false,
+                clearedSnapshot = hadSnapshot,
+                message = hadSnapshot
+                    ? "No context menu (FloatMenu) was open; the bridge's stale menu snapshot was cleared."
+                    : "No context menu (FloatMenu) was open."
+            };
+        }
+
+        return new
+        {
+            success = closed,
+            wasOpen = true,
+            closed,
+            menuType = (menu ?? (Window)grid).GetType().FullName,
+            clearedSnapshot = hadSnapshot,
+            message = closed ? "Context menu closed." : "A context menu was open but the window stack did not remove it."
+        };
     }
 
     private static List<object> DescribeOptions(IEnumerable<FloatMenuOption> options)
