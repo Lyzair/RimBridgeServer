@@ -288,6 +288,28 @@ internal static class RimWorldInput
         return BuildCommandResult("close_window", before, after, $"Closed RimWorld window '{targetType}'.");
     }
 
+    // A parameterless constructor first; otherwise a public constructor whose parameters are all
+    // optional, called with their defaults - Multiplayer's HostWindow(SaveFile file = null) has no
+    // parameterless overload, which Activator.CreateInstance needs.
+    private static Window CreateWindowWithDefaults(Type type)
+    {
+        var parameterless = type.GetConstructor(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+        if (parameterless != null)
+            return parameterless.Invoke(null) as Window;
+
+        var optionalOnly = type.GetConstructors()
+            .Where(constructor => constructor.GetParameters().All(parameter => parameter.IsOptional))
+            .OrderBy(constructor => constructor.GetParameters().Length)
+            .FirstOrDefault();
+        if (optionalOnly == null)
+            throw new MissingMethodException($"Type '{type.FullName ?? type.Name}' has no parameterless constructor and no constructor whose parameters are all optional.");
+
+        var arguments = optionalOnly.GetParameters()
+            .Select(parameter => parameter.HasDefaultValue ? parameter.DefaultValue : (parameter.ParameterType.IsValueType ? Activator.CreateInstance(parameter.ParameterType) : null))
+            .ToArray();
+        return optionalOnly.Invoke(arguments) as Window;
+    }
+
     public static UiCommandResult OpenWindowByType(string windowType, bool replaceExisting = true)
     {
         var before = GetUiState();
@@ -354,7 +376,7 @@ internal static class RimWorldInput
         Window createdWindow;
         try
         {
-            createdWindow = Activator.CreateInstance(resolvedType) as Window;
+            createdWindow = CreateWindowWithDefaults(resolvedType);
             if (createdWindow == null)
                 throw new InvalidOperationException($"Type '{resolvedType.FullName ?? resolvedType.Name}' did not create a Verse.Window instance.");
         }
