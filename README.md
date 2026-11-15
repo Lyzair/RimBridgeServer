@@ -397,6 +397,7 @@ Playback default: RimWorld's private `TickManager.UltraSpeedBoost` is left off, 
 - `rimworld/list_pawns` - List every spawned pawn on the current map with its role, faction, position and job
 - `rimworld/clear_selection` - Clear the current map selection
 - `rimworld/select_pawn` - Select a single colonist by name or stable pawn id
+- `rimworld/select_zone` - Select a zone (growing zone, stockpile, ...) by id or label, so its inspect-pane gizmos can be listed and executed
 - `rimworld/deselect_pawn` - Deselect a single selected pawn by name or stable pawn id
 - `rimworld/set_draft` - Draft or undraft a colonist by name or stable pawn id
 - `rimworld/get_pawn_details` - Read one pawn of any faction by name or stable pawn id: skills with base level, aptitude and disabled state, current job, job queue, needs, hediffs, traits and work priorities

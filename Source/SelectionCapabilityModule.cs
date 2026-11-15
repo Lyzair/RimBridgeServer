@@ -56,6 +56,53 @@ internal sealed class SelectionCapabilityModule
         };
     }
 
+    // A zone is selectable only through a map click on a cell where no selectable thing wins the
+    // click, so a zone whose cells all carry selectable things (or a click path that does not
+    // reach Selector.SelectUnderMouse) leaves its inspect-pane gizmos - the plant menu, sow
+    // toggles, mod commands - out of reach. Select it directly, as Selector.Select does for the
+    // click, so list_selected_gizmos and execute_gizmo work on it.
+    public object SelectZone(string zoneId = null, bool append = false)
+    {
+        if (Current.Game == null)
+            return new { success = false, message = "No game is currently loaded" };
+        if (string.IsNullOrWhiteSpace(zoneId))
+            return new { success = false, message = "zoneId is required - a zone id or label from rimworld/list_zones, e.g. \"Zone_0\" or \"Growing zone 1\"." };
+
+        var needle = zoneId.Trim();
+        var zones = Find.Maps
+            .SelectMany(map => map.zoneManager?.AllZones ?? [])
+            .Where(zone => zone != null)
+            .ToList();
+        var matches = zones.Where(zone => string.Equals(zone.GetUniqueLoadID(), needle, StringComparison.Ordinal)).ToList();
+        if (matches.Count == 0)
+            matches = zones.Where(zone => string.Equals(zone.label, needle, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (matches.Count == 0)
+            return new { success = false, message = $"No zone with id or label '{zoneId}'. Known zones: {string.Join(", ", zones.Select(zone => $"{zone.GetUniqueLoadID()} ({zone.label})"))}" };
+        if (matches.Count > 1)
+            return new { success = false, message = $"Label '{zoneId}' names {matches.Count} zones ({string.Join(", ", matches.Select(zone => zone.GetUniqueLoadID()))}); pass the zone id." };
+
+        var target = matches[0];
+        if (target.Map != Find.CurrentMap)
+            return new { success = false, message = $"Zone '{target.label}' ({target.GetUniqueLoadID()}) is on map {target.Map?.Index}, not the current map {Find.CurrentMap?.Index}; switch maps first - the selector drops selections on other maps." };
+
+        if (!append)
+            Find.Selector.ClearSelection();
+
+        Find.Selector.Select(target, playSound: false, forceDesignatorDeselect: false);
+        var selected = Find.Selector.IsSelected(target);
+
+        return new
+        {
+            success = selected,
+            message = selected ? null : "Selector.Select did not keep the zone selected.",
+            zoneId = target.GetUniqueLoadID(),
+            label = target.label,
+            zoneType = target.GetType().FullName,
+            cellCount = target.CellCount,
+            selectedCount = Find.Selector.NumSelected
+        };
+    }
+
     public object DeselectPawn(string pawnName = null, string pawnId = null)
     {
         var pawn = RimWorldState.ResolveSelectedPawn(pawnName, pawnId);

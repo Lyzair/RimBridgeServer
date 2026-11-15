@@ -6,9 +6,9 @@ This is the full annotation-driven tool reference. The main README stays beginne
 
 ## Summary
 
-- `136` tools total
+- `137` tools total
 - `18` `rimbridge/*` tools
-- `118` `rimworld/*` tools
+- `119` `rimworld/*` tools
 
 ## `rimbridge/*`
 
@@ -912,6 +912,14 @@ Parameters:
 - `pawnName` (`string`, `optional`, default `null`): Optional colonist name, short name, or full name
 - `pawnId` (`string`, `optional`, default `null`): Optional stable colonist pawn id from rimworld/list_colonists
 - `append` (`bool`, `optional`, default `false`): True to append to the current selection instead of replacing it
+
+### `rimworld/select_zone`
+
+Select a zone on the current map by id or label from rimworld/list_zones, the way a map click on the zone does, so rimworld/list_selected_gizmo_ids and rimworld/execute_gizmo reach its inspect-pane gizmos (plant menu, sow toggles, mod commands). Selection is local UI state, not a synced command.
+
+Parameters:
+- `zoneId` (`string`, `optional`, default `null`): Zone id (e.g. "Zone_0") or label (e.g. "Growing zone 1") from rimworld/list_zones
+- `append` (`bool`, `optional`, default `false`): True to append to the current selection instead of replacing it (RimWorld still clears a mixed zone/thing selection)
 
 ### `rimworld/deselect_pawn`
 

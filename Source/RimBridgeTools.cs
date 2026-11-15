@@ -992,6 +992,15 @@ public class RimBridgeTools
         return InvokeAlias(Arguments((nameof(pawnName), pawnName), (nameof(pawnId), pawnId), (nameof(append), append)));
     }
 
+    [ReadmeTool("Selection And Colony State", "Select a zone (growing zone, stockpile, ...) by id or label, so its inspect-pane gizmos can be listed and executed")]
+    [Tool("rimworld/select_zone", Description = "Select a zone on the current map by id or label from rimworld/list_zones, the way a map click on the zone does, so rimworld/list_selected_gizmo_ids and rimworld/execute_gizmo reach its inspect-pane gizmos (plant menu, sow toggles, mod commands). Selection is local UI state, not a synced command.")]
+    public object SelectZone(
+        [ToolParameter(Description = "Zone id (e.g. \"Zone_0\") or label (e.g. \"Growing zone 1\") from rimworld/list_zones")] string zoneId = null,
+        [ToolParameter(Description = "True to append to the current selection instead of replacing it (RimWorld still clears a mixed zone/thing selection)")] bool append = false)
+    {
+        return InvokeAlias(Arguments((nameof(zoneId), zoneId), (nameof(append), append)));
+    }
+
     [ReadmeTool("Selection And Colony State", "Deselect a single selected pawn by name or stable pawn id")]
     [Tool("rimworld/deselect_pawn", Description = "Deselect a single selected pawn by name or stable pawn id")]
     public object DeselectPawn(
