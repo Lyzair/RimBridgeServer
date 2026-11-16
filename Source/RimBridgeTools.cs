@@ -515,7 +515,7 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Architect And Map State", "Apply an Architect designator to one cell or a rectangle, with optional dry-run validation, material and rotation; zone designators create a new zone unless rimworld/set_zone_target chose an existing one")]
-    [Tool("rimworld/apply_architect_designator", Description = "Apply an Architect designator to one cell or a rectangle, with optional dry-run validation, material and rotation. Zone designators create a new zone unless rimworld/set_zone_target chose an existing one. A designator that the Architect menu hides, for example because its research is not finished, is refused unless god mode is on",
+    [Tool("rimworld/apply_architect_designator", Description = "Apply an Architect designator to one cell or a rectangle, with optional dry-run validation, material and rotation. Zone designators create a new zone unless rimworld/set_zone_target chose an existing one. A designator that the Architect menu hides, for example because its research is not finished, is refused unless god mode is on", Tags = new string[] { RimBridgeMultiplayerGuard.SyncedWriteTag },
         ResultDescription = "acceptedCellCount counts the cells that the designator accepts. For a zone, appliedCellCount counts the cells that this call put into a zone, and zone is the zone that got them. A target zone from rimworld/set_zone_target only grows. It takes unzoned cells that connect to it, as the game does. Cells of another zone and cells that do not connect are in rejectedCells with a reason. A fishing zone takes only cells of its own water type.")]
     public object ApplyArchitectDesignator(
         [ToolParameter(Description = "Stable designator id returned by rimworld/list_architect_designators")] string designatorId,
@@ -550,7 +550,7 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Architect And Map State", "Create a new allowed area and optionally make it the selected allowed-area target")]
-    [Tool("rimworld/create_allowed_area", Description = "Create a new allowed area and optionally make it the selected allowed-area target")]
+    [Tool("rimworld/create_allowed_area", Description = "Create a new allowed area and optionally make it the selected allowed-area target", Tags = new string[] { RimBridgeMultiplayerGuard.SyncedWriteTag })]
     public object CreateAllowedArea(
         [ToolParameter(Description = "Optional label for the new allowed area")] string label = null,
         [ToolParameter(Description = "Select the new area as the current allowed-area target")] bool select = true)
@@ -582,14 +582,14 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Architect And Map State", "Delete a mutable area such as a custom allowed area")]
-    [Tool("rimworld/delete_area", Description = "Delete a mutable area such as a custom allowed area")]
+    [Tool("rimworld/delete_area", Description = "Delete a mutable area such as a custom allowed area", Tags = new string[] { RimBridgeMultiplayerGuard.SyncedWriteTag })]
     public object DeleteArea([ToolParameter(Description = "Area id from rimworld/list_areas")] string areaId)
     {
         return InvokeAlias(Arguments((nameof(areaId), areaId)));
     }
 
     [ReadmeTool("Architect And Map State", "Delete an existing zone by id")]
-    [Tool("rimworld/delete_zone", Description = "Delete an existing zone by id")]
+    [Tool("rimworld/delete_zone", Description = "Delete an existing zone by id", Tags = new string[] { RimBridgeMultiplayerGuard.SyncedWriteTag })]
     public object DeleteZone([ToolParameter(Description = "Zone id from rimworld/list_zones")] string zoneId)
     {
         return InvokeAlias(Arguments((nameof(zoneId), zoneId)));
@@ -1017,7 +1017,7 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Selection And Colony State", "Draft or undraft a colonist by name or stable pawn id")]
-    [Tool("rimworld/set_draft", Description = "Draft or undraft a spawned player pawn by name or stable pawn id: a colonist, a slave, a colony mech or a colony ghoul. The tool uses the draft toggle of the game, so the rules of the game apply",
+    [Tool("rimworld/set_draft", Description = "Draft or undraft a spawned player pawn by name or stable pawn id: a colonist, a slave, a colony mech or a colony ghoul. The tool uses the draft toggle of the game, so the rules of the game apply", Tags = new string[] { RimBridgeMultiplayerGuard.SyncedWriteTag },
         ResultDescription = "success is false when the game shows no draft toggle or disables it. disabledReason then gives the reason of the game, for example a downed pawn, a mech outside the range of its mechanitor or a ritual that does not allow drafting. changed is false when the pawn already had the requested state.")]
     public object SetDraft(
         [ToolParameter(Description = "Optional colonist name")] string pawnName = null,
@@ -1060,7 +1060,7 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Selection Semantics And Notifications", "Execute one grouped gizmo for the current selection by gizmo id returned from rimworld/list_selected_gizmos")]
-    [Tool("rimworld/execute_gizmo", Description = "Execute one grouped gizmo for the current selection by gizmo id returned from rimworld/list_selected_gizmos")]
+    [Tool("rimworld/execute_gizmo", Description = "Execute one grouped gizmo for the current selection by gizmo id returned from rimworld/list_selected_gizmos", Tags = new string[] { RimBridgeMultiplayerGuard.SyncedWriteTag })]
     public object ExecuteGizmo([ToolParameter(Description = "Selection-scoped gizmo id returned by rimworld/list_selected_gizmos")] string gizmoId)
     {
         return InvokeAlias(Arguments((nameof(gizmoId), gizmoId)));
@@ -1366,7 +1366,7 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Context Menus And Map Interaction", "Execute an option of the open context menu or pop-up option menu by index or label")]
-    [Tool("rimworld/execute_context_menu_option", Description = "Execute an option of the open context menu or pop-up option menu by index or label")]
+    [Tool("rimworld/execute_context_menu_option", Description = "Execute an option of the open context menu or pop-up option menu by index or label", Tags = new string[] { RimBridgeMultiplayerGuard.SyncedWriteTag })]
     public object ExecuteContextMenuOption(
         [ToolParameter(Description = "1-based option index. Use -1 to resolve by label instead.")] int optionIndex = -1,
         [ToolParameter(Description = "Exact or partial menu label to execute when optionIndex is -1")] string label = null)

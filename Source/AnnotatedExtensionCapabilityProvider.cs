@@ -205,6 +205,13 @@ internal sealed class AnnotatedExtensionCapabilityProvider : IRimBridgeCapabilit
         IRimBridgeContext sdkContext,
         CancellationToken cancellationToken)
     {
+        // Runs on the main thread (RimBridgeAsyncScheduler), in the same frame as the tool's write.
+        var toolAttribute = method.GetCustomAttribute<SdkToolAttribute>(inherit: false);
+        if (toolAttribute != null
+            && RimBridgeMultiplayerGuard.HasSyncedWriteTag(toolAttribute.Tags)
+            && RimBridgeMultiplayerGuard.SyncUnavailableRefusal(toolAttribute.Name) is { } refusal)
+            return RimBridgeMultiplayerGuard.SyncUnavailableResult(refusal);
+
         var result = method.Invoke(
             method.IsStatic ? null : toolClass.Instance,
             BindArguments(method, arguments, sdkContext, cancellationToken));

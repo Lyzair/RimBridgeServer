@@ -55,7 +55,8 @@ internal sealed class BuiltInCapabilityModuleProvider : IRimBridgeCapabilityProv
             {
                 var metadata = metadataByMethodName[method.Name];
                 var descriptor = CreateDescriptor(method, metadata.Method, metadata.Attribute);
-                return new RimBridgeCapabilityRegistration(descriptor, (invocation, cancellationToken) => InvokeAsync(method, descriptor, invocation, cancellationToken));
+                var syncedWrite = RimBridgeMultiplayerGuard.HasSyncedWriteTag(metadata.Attribute.Tags);
+                return new RimBridgeCapabilityRegistration(descriptor, (invocation, cancellationToken) => InvokeAsync(method, descriptor, syncedWrite, invocation, cancellationToken));
             })
             .ToList();
     }
@@ -79,11 +80,17 @@ internal sealed class BuiltInCapabilityModuleProvider : IRimBridgeCapabilityProv
         };
     }
 
-    private Task<OperationEnvelope> InvokeAsync(MethodInfo method, CapabilityDescriptor descriptor, CapabilityInvocation invocation, CancellationToken cancellationToken)
+    private Task<OperationEnvelope> InvokeAsync(MethodInfo method, CapabilityDescriptor descriptor, bool syncedWrite, CapabilityInvocation invocation, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        var envelope = _runner.Run(() => method.Invoke(_module, BindArguments(method, invocation.Arguments)), new OperationExecutionOptions
+        var envelope = _runner.Run(() =>
+        {
+            // Checked where the tool runs (the main thread), in the same frame as its write.
+            if (syncedWrite && RimBridgeMultiplayerGuard.SyncUnavailableRefusal(descriptor.Aliases.FirstOrDefault() ?? descriptor.Id) is { } refusal)
+                return RimBridgeMultiplayerGuard.SyncUnavailableResult(refusal);
+            return method.Invoke(_module, BindArguments(method, invocation.Arguments));
+        }, new OperationExecutionOptions
         {
             OperationId = invocation.OperationId,
             CapabilityId = descriptor.Id,

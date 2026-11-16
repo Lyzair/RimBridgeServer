@@ -6,9 +6,9 @@ This is the full annotation-driven tool reference. The main README stays beginne
 
 ## Summary
 
-- `136` tools total
+- `138` tools total
 - `18` `rimbridge/*` tools
-- `118` `rimworld/*` tools
+- `120` `rimworld/*` tools
 
 ## `rimbridge/*`
 
@@ -268,6 +268,21 @@ Parameters:
 - `pollIntervalMs` (`int`, `optional`, default `10`): How often to poll step completion while waiting
 - `pauseFirst` (`bool`, `optional`, default `true`): Set time speed to Paused before stepping. If false, the game must already be paused.
 - `playSound` (`bool`, `optional`, default `false`): Play RimWorld's dev tick-once clock sound for each stepped tick
+
+### `rimworld/get_debug_action_index_status`
+
+Report the state of the debug-action index warm-up, including how many nodes are indexed and how much frame time it has used
+
+Parameters: none.
+
+### `rimworld/set_debug_action_index_warmup`
+
+Enable, disable, or restart RimBridgeServer's debug-action index warm-up; the setting persists in the mod's options
+
+Parameters:
+- `enabled` (`bool?`, `optional`, default `null`): Enable or disable the warm-up and persist it; omit to restart the warm-up with the current setting
+- `maxDepth` (`int?`, `optional`, default `null`): How deep to expand the debug-action tree, 0 for no limit; deep nodes such as the quest menus build their children by running game logic and are expensive
+- `rebuild` (`bool`, `optional`, default `false`): Discard the on-disk cache for the current mod list and expand the tree again
 
 ### `rimworld/list_debug_action_roots`
 
