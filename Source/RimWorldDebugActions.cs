@@ -593,6 +593,11 @@ internal static class RimWorldDebugActions
     // that throws leaves the children it already added and is retried on the next call. Drop
     // those partial children: a later attempt (once a map exists) then rebuilds them once
     // instead of appending duplicates.
+    //
+    // Every expansion runs inside Rand.PushState/PopState: an explicitly opened generated submenu
+    // (a "Generate quest" script node labels its options by calling QuestScriptDef.CanRun, which
+    // test-runs the quest) must not advance Verse.Rand on this peer alone - in a Multiplayer
+    // session that desyncs it from the others.
     internal static bool TryPrepareNode(DebugActionNode node, out Exception failure)
     {
         failure = null;
@@ -600,6 +605,7 @@ internal static class RimWorldDebugActions
             return false;
 
         var childCountBefore = node.children?.Count ?? 0;
+        Rand.PushState();
         try
         {
             node.TrySetupChildren();
@@ -610,6 +616,10 @@ internal static class RimWorldDebugActions
             if (node.children != null && node.children.Count > childCountBefore)
                 node.children.RemoveRange(childCountBefore, node.children.Count - childCountBefore);
             return false;
+        }
+        finally
+        {
+            Rand.PopState();
         }
 
         try
