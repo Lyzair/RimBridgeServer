@@ -908,8 +908,8 @@ public class RimBridgeTools
         return InvokeAlias(Arguments((nameof(windowType), windowType)));
     }
 
-    [ReadmeTool("UI And Input", "Open a RimWorld window by short or full .NET type name when the window exposes a public parameterless constructor")]
-    [Tool("rimworld/open_window_by_type", Description = "Open a RimWorld window by short or full .NET type name when the window exposes a public parameterless constructor")]
+    [ReadmeTool("UI And Input", "Open a RimWorld window by short or full .NET type name when the window has a parameterless constructor or a public one whose parameters are all optional (called with their defaults)")]
+    [Tool("rimworld/open_window_by_type", Description = "Open a RimWorld window by short or full .NET type name when the window has a parameterless constructor or a public one whose parameters are all optional (called with their defaults)")]
     public object OpenWindowByType(
         [ToolParameter(Description = "Short or full .NET type name for a Verse.Window subtype, such as AchtungMod.SettingsToggles")] string windowType,
         [ToolParameter(Description = "Close already-open windows of the same type before opening a fresh instance")] bool replaceExisting = true)

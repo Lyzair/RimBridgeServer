@@ -384,7 +384,7 @@ Playback default: RimWorld's private `TickManager.UltraSpeedBoost` is left off, 
 - `rimworld/list_languages` - List installed RimWorld languages, including a recommended ASCII-safe switch query for each language and the currently active language
 - `rimworld/press_cancel` - Send semantic cancel input to the active RimWorld window stack without requiring OS focus
 - `rimworld/close_window` - Close an open RimWorld window by type name or, if omitted, the topmost window
-- `rimworld/open_window_by_type` - Open a RimWorld window by short or full .NET type name when the window exposes a public parameterless constructor
+- `rimworld/open_window_by_type` - Open a RimWorld window by short or full .NET type name when the window has a parameterless constructor or a public one whose parameters are all optional (called with their defaults)
 - `rimworld/click_screen_target` - Semantically click a known actionable target id returned by `rimworld/get_screen_targets` without requiring OS focus
 - `rimworld/switch_language` - Switch RimWorld to an installed language by the recommendedQuery from `rimworld/list_languages` or another exact language name match, mirroring the main-menu language picker and saving prefs
 - `rimworld/start_debug_game` - Start RimWorld's built-in quick test colony from the main menu while honoring RimWorld's Pause on load preference

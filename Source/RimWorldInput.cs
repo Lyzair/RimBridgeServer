@@ -293,14 +293,11 @@ internal static class RimWorldInput
     // parameterless overload, which Activator.CreateInstance needs.
     private static Window CreateWindowWithDefaults(Type type)
     {
-        var parameterless = type.GetConstructor(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+        var parameterless = FindParameterlessConstructor(type);
         if (parameterless != null)
             return parameterless.Invoke(null) as Window;
 
-        var optionalOnly = type.GetConstructors()
-            .Where(constructor => constructor.GetParameters().All(parameter => parameter.IsOptional))
-            .OrderBy(constructor => constructor.GetParameters().Length)
-            .FirstOrDefault();
+        var optionalOnly = FindOptionalOnlyConstructor(type);
         if (optionalOnly == null)
             throw new MissingMethodException($"Type '{type.FullName ?? type.Name}' has no parameterless constructor and no constructor whose parameters are all optional.");
 
@@ -308,6 +305,33 @@ internal static class RimWorldInput
             .Select(parameter => parameter.HasDefaultValue ? parameter.DefaultValue : (parameter.ParameterType.IsValueType ? Activator.CreateInstance(parameter.ParameterType) : null))
             .ToArray();
         return optionalOnly.Invoke(arguments) as Window;
+    }
+
+    private static System.Reflection.ConstructorInfo FindParameterlessConstructor(Type type)
+    {
+        return type.GetConstructor(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+    }
+
+    private static System.Reflection.ConstructorInfo FindOptionalOnlyConstructor(Type type)
+    {
+        return type.GetConstructors()
+            .Where(constructor => constructor.GetParameters().All(parameter => parameter.IsOptional))
+            .OrderBy(constructor => constructor.GetParameters().Length)
+            .FirstOrDefault();
+    }
+
+    // What CreateWindowWithDefaults can build; type resolution must accept the same set, or a
+    // window with only an optional-parameter constructor is never found to be constructed.
+    private static bool CanCreateWithDefaults(Type type)
+    {
+        try
+        {
+            return FindParameterlessConstructor(type) != null || FindOptionalOnlyConstructor(type) != null;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     public static UiCommandResult OpenWindowByType(string windowType, bool replaceExisting = true)
@@ -708,7 +732,8 @@ internal static class RimWorldInput
                     || string.Equals(type.FullName, windowType, StringComparison.OrdinalIgnoreCase))
                 && typeof(Window).IsAssignableFrom(type)
                 && !type.IsAbstract
-                && type.GetConstructor(Type.EmptyTypes) != null)
+                && !type.ContainsGenericParameters
+                && CanCreateWithDefaults(type))
             .Distinct()
             .ToList();
 
@@ -724,7 +749,7 @@ internal static class RimWorldInput
             return false;
         }
 
-        error = $"Could not resolve a loaded Verse.Window type matching '{windowType}' with a public parameterless constructor.";
+        error = $"Could not resolve a loaded Verse.Window type matching '{windowType}' with a parameterless constructor or one whose parameters are all optional.";
         return false;
     }
 

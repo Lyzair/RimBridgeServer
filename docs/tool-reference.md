@@ -836,7 +836,7 @@ Parameters:
 
 ### `rimworld/open_window_by_type`
 
-Open a RimWorld window by short or full .NET type name when the window exposes a public parameterless constructor
+Open a RimWorld window by short or full .NET type name when the window has a parameterless constructor or a public one whose parameters are all optional (called with their defaults)
 
 Parameters:
 - `windowType` (`string`, `required`): Short or full .NET type name for a Verse.Window subtype, such as AchtungMod.SettingsToggles
