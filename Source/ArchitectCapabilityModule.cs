@@ -22,9 +22,9 @@ internal sealed class ArchitectCapabilityModule
         return RimWorldArchitect.ListArchitectDesignatorsResponse(categoryId, includeHidden, includeDetails, offset);
     }
 
-    public object SelectArchitectDesignator(string designatorId)
+    public object SelectArchitectDesignator(string designatorId, bool processInput = false)
     {
-        return RimWorldArchitect.SelectArchitectDesignatorResponse(designatorId);
+        return RimWorldArchitect.SelectArchitectDesignatorResponse(designatorId, processInput);
     }
 
     public object ApplyArchitectDesignator(string designatorId, int x, int z, int width = 1, int height = 1, bool dryRun = false, bool keepSelected = true, string stuffDefName = null, string rotation = null)

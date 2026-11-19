@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using RimBridgeServer.Core;
 using RimWorld;
+using UnityEngine;
 using Verse;
 using Verse.AI;
 
@@ -200,7 +201,7 @@ internal static class RimWorldArchitect
         };
     }
 
-    public static object SelectArchitectDesignatorResponse(string designatorId)
+    public static object SelectArchitectDesignatorResponse(string designatorId, bool processInput = false)
     {
         if (!TryGetMapContext(out _, out var error))
             return Failure(error);
@@ -211,13 +212,21 @@ internal static class RimWorldArchitect
         if (!IsDesignatorVisible(descriptor.Designator))
             return Failure($"Architect designator '{designatorId}' is not available now, for example because its research is not finished. RimWorld hides it in the Architect menu. Enable god mode to use it anyway.");
 
-        if (!TrySelectDescriptor(descriptor, out error))
+        object input = null;
+        if (processInput)
+        {
+            if (!TryProcessDesignatorInput(descriptor, out input, out error))
+                return Failure(error);
+        }
+        else if (!TrySelectDescriptor(descriptor, out error))
             return Failure(error);
 
         var selectionState = CaptureSelectionState();
         return new
         {
             success = true,
+            processInput,
+            input,
             designator = DescribeDesignator(descriptor, selectionState),
             designatorState = CreateDesignatorStatePayload(GetAllDesignatorDescriptors(), selectionState),
             state = RimWorldState.ToolStateSnapshot()
@@ -1382,6 +1391,74 @@ internal static class RimWorldArchitect
 
         manager.Select(descriptor.Designator);
         manager.CheckSelectedDesignatorValid();
+        return true;
+    }
+
+    // A real Architect button click: GizmoGridDrawer hands the left click to Designator.ProcessInput, which
+    // for most designators only plays the sound and selects, but for some does the work of the click -
+    // Designator_GU creates its Area_GU there, Designator_Build with stuff opens the stuff menu,
+    // Designator_AreaAllowed the area menu, Designator_Install cancels the reinstall blueprints. An element of a
+    // dropdown is picked from the dropdown's menu, whose option only plays the sound, selects the element and
+    // makes it the active one - element.ProcessInput is never called - so that path stays TrySelectDescriptor.
+    // Runs in interface context like the real click; Multiplayer's and MP-Compat's patches sync what it does.
+    private static bool TryProcessDesignatorInput(ArchitectDesignatorDescriptor descriptor, out object input, out string error)
+    {
+        input = null;
+        if (descriptor.ContainerDesignator is Designator_Dropdown)
+        {
+            if (!TrySelectDescriptor(descriptor, out error))
+                return false;
+            input = new { mode = "dropdownOption", processInputCalled = false, openedWindowTypes = new List<string>() };
+            return true;
+        }
+
+        error = string.Empty;
+        var designator = descriptor.Designator;
+        if (designator.Disabled)
+        {
+            error = string.IsNullOrWhiteSpace(designator.disabledReason)
+                ? $"Architect designator '{descriptor.Id}' is disabled."
+                : $"Architect designator '{descriptor.Id}' is disabled: {designator.disabledReason}";
+            return false;
+        }
+
+        var windowsBefore = Find.WindowStack?.Windows.ToList() ?? new List<Window>();
+        var clickEvent = new Event
+        {
+            type = EventType.MouseDown,
+            button = 0,
+            clickCount = 1
+        };
+        SyntheticEvents.SetType(clickEvent, EventType.MouseDown);
+
+        var previousCurrentEvent = Event.current;
+        try
+        {
+            Event.current = clickEvent;
+            designator.ProcessInput(clickEvent);
+        }
+        catch (Exception ex)
+        {
+            error = $"ProcessInput of architect designator '{descriptor.Id}' threw: {ex.Message}";
+            return false;
+        }
+        finally
+        {
+            Event.current = previousCurrentEvent;
+        }
+
+        var openedWindowTypes = (Find.WindowStack?.Windows ?? (IEnumerable<Window>)Array.Empty<Window>())
+            .Where(window => !windowsBefore.Contains(window))
+            .Select(window => window.GetType().Name)
+            .ToList();
+        var selectedNow = ReferenceEquals(Find.DesignatorManager?.SelectedDesignator, designator);
+        string note = null;
+        if (!selectedNow && openedWindowTypes.Count > 0)
+            note = "The click opened a menu instead of selecting; pick an option with rimworld/execute_context_menu_option.";
+        else if (!selectedNow)
+            note = "The click left the designator unselected (CheckCanInteract or the designator's own ProcessInput declined).";
+
+        input = new { mode = "click", processInputCalled = true, selected = selectedNow, openedWindowTypes, note };
         return true;
     }
 

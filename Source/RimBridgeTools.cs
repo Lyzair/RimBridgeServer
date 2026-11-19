@@ -492,9 +492,11 @@ public class RimBridgeTools
 
     [ReadmeTool("Architect And Map State", "Select an Architect designator by stable id without relying on foreground UI interaction")]
     [Tool("rimworld/select_architect_designator", Description = "Select an Architect designator by stable id without relying on foreground UI interaction. For a dropdown child, the child becomes the active and selected designator, as in the game. A designator that the Architect menu hides is refused unless god mode is on")]
-    public object SelectArchitectDesignator([ToolParameter(Description = "Stable designator id returned by rimworld/list_architect_designators")] string designatorId)
+    public object SelectArchitectDesignator(
+        [ToolParameter(Description = "Stable designator id returned by rimworld/list_architect_designators")] string designatorId,
+        [ToolParameter(Description = "Behave like a real left click on the Architect button: call the designator's ProcessInput instead of only selecting it. Needed for designators that do their work on click (Giddy-up's no-mount / drop-animal designators create their area there, so without it apply rejects every cell). The click may open a menu instead of selecting (stuff choice of a Designator_Build, allowed-area list) - the result's input.openedWindowTypes says so. Install designators cancel their reinstall blueprints on click. A dropdown element is still picked as the dropdown's menu option does (no element ProcessInput). Default false: select only.")] bool processInput = false)
     {
-        return InvokeAlias(Arguments((nameof(designatorId), designatorId)));
+        return InvokeAlias(Arguments((nameof(designatorId), designatorId), (nameof(processInput), processInput)));
     }
 
     [ReadmeTool("Architect And Map State", "Apply an Architect designator to one cell or a rectangle, with optional dry-run validation, material and rotation; zone designators create a new zone unless rimworld/set_zone_target chose an existing one")]
